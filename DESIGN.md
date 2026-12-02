@@ -73,3 +73,12 @@ SSHTransport：/usr/bin/ssh 子进程
 - 官方协议：https://developers.openai.com/codex/app-server/
 - 2026-12-02 本机 codex-cli 0.173.0：app-server --help；后续实现以生成的 JSON Schema 检查字段。
 - 文档描述的是本项目设计；未声称已经验证任意远端服务器或常驻模式。
+
+## 实现调用链与副作用核对
+
+- 界面的发送按钮调用 SessionStore.send，经 RPCClient.request 写入 SSH；只有 turn/start 返回任务 ID 后才清空输入框。超时关闭连接并禁止自动重发，避免重复执行远端命令。
+- 新建和恢复入口都经过 threadParameters 设置审批/沙箱；turn/start 不覆盖历史会话的模型/provider。恢复失败不会创建替代会话重放输入。
+- 历史安装只将后端标记 active 的会话视为运行中；旧记录里的 inProgress 不会单独锁住界面。分页时按时间顺序装载，并缓冲实时通知，防止旧快照覆盖后续输出或完成事件。
+- 通知按连接代际和 threadId 过滤；断线使全部待处理请求失败并清空审批，旧连接回调不能改变新连接状态。任务完成先于请求响应时，completedTurns 防止已完成任务被重新标记运行中。
+- 审批从后端请求到界面再回传原 request ID；响应只处理当前队列中的请求。未知请求返回错误，额外权限和不支持的 MCP 表单回传拒绝，不执行本地工具或自动扩大权限。
+- ProcessTransport 的 stdout/stderr 独立读取；退出回调等待两条管道排空。客户端只终止自己创建的 SSH 子进程，不查杀已有 Codex 守护进程或其他会话。
