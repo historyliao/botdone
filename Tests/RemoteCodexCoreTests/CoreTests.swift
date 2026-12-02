@@ -71,6 +71,35 @@ struct FramingTests {
         profile.directory = "~/project"
         expectThrows(try profile.validate())
     }
+    func testAbsoluteLauncherFindsSiblingNodeWithMinimalPATH() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nvm test ' " + UUID().uuidString)
+        let bin = root.appendingPathComponent("bin")
+        let work = root.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let codex = bin.appendingPathComponent("codex")
+        let node = bin.appendingPathComponent("node")
+        try Data("#!/usr/bin/env node\n".utf8).write(to: codex)
+        try Data("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\"\n".utf8).write(to: node)
+        for file in [codex, node] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
+        var profile = ServerProfile()
+        profile.host = "server"
+        profile.directory = work.path
+        profile.codexPath = codex.path
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", try requireValue(profile.sshArguments().last)]
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        expectEqual(process.terminationStatus, 0)
+        expectEqual(output.split(separator: "\n").map(String.init), [work.path, codex.path, "app-server", "--listen", "stdio://"])
+    }
+
     func testTimelineFinalItemsReplaceDeltasWithoutDuplicates() {
         var timeline = Timeline()
         timeline.delta(id: "a", kind: "agentMessage", text: "部")
@@ -301,6 +330,21 @@ struct SessionStoreTests {
         expectTrue(store.prompts.isEmpty)
     }
 
+    func testStartupFailureShowsRemoteDiagnostic() async throws {
+        let (store, transport, directory) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: directory) }
+        transport.handler = { message in
+            if message["method"].string == "initialize" {
+                transport.onDiagnostic?("/usr/bin/env: node: No such file or directory\n")
+                transport.onExit?("远端连接已结束（退出码 127）。")
+            }
+        }
+        await store.connect()
+        expectFalse(store.connected)
+        expectFalse(store.busy)
+        expectTrue(store.errorMessage?.contains("node: No such file or directory") == true)
+    }
+
     func testLateEventsAfterDisconnectCannotAffectStore() async throws {
         let (store, transport, directory) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -364,6 +408,7 @@ struct CoreChecks {
             ("UTF-8 framing", { try framing.testUTF8FragmentationAndMultipleLines() }),
             ("Malformed and oversized frames", { framing.testInvalidAndOversizedInput() }),
             ("SSH argument boundaries", { try framing.testSSHArgumentBoundariesAndShellQuoting() }),
+            ("NVM launcher with minimal PATH", { try framing.testAbsoluteLauncherFindsSiblingNodeWithMinimalPATH() }),
             ("Timeline reconciliation", { framing.testTimelineFinalItemsReplaceDeltasWithoutDuplicates() }),
             ("Bidirectional RPC", { try await rpc.testResponseNotificationAndServerRequestRouting() }),
             ("Request timeout", { try await rpc.testTimeoutClosesConnectionAndRejectsFurtherWrites() }),
@@ -376,6 +421,7 @@ struct CoreChecks {
             ("History pagination and provider preservation", { try await sessions.testPaginationAndRestoredProviderIsNotOverridden() }),
             ("Chronological history and live event reconciliation", { try await sessions.testIdleHistoryAndLiveEventsDuringPagination() }),
             ("User input and explicit permission response", { try await sessions.testInputRequestsAndExtraPermissionsHaveExplicitResponses() }),
+            ("Remote startup diagnostics", { try await sessions.testStartupFailureShowsRemoteDiagnostic() }),
             ("Late events after disconnect", { try await sessions.testLateEventsAfterDisconnectCannotAffectStore() })
         ]
         for (name, test) in tests {

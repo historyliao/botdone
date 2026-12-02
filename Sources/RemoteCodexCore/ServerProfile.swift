@@ -44,7 +44,10 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         if !user.isEmpty { args += ["-l", user] }
         if !port.isEmpty { args += ["-p", port] }
         if !identityFile.isEmpty { args += ["-i", (identityFile as NSString).expandingTildeInPath] }
-        let command = "cd " + Self.quote(directory) + " && exec " + Self.quote(codexPath) + " app-server --listen stdio://"
+        let environment = codexPath.hasPrefix("/")
+            ? "export PATH=" + Self.quote((codexPath as NSString).deletingLastPathComponent) + ":\"$PATH\" && "
+            : ""
+        let command = environment + "cd " + Self.quote(directory) + " && exec " + Self.quote(codexPath) + " app-server --listen stdio://"
         return args + ["--", host, command]
     }
 }

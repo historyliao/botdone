@@ -103,7 +103,8 @@ public final class SessionStore: ObservableObject {
                 guard let self, self.generation == token else { return }
                 self.disconnect()
                 self.status = "连接已断开"
-                self.errorMessage = message
+                let detail = self.diagnostics.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.errorMessage = detail.isEmpty ? message : message + "\n" + String(detail.suffix(2000))
             }
             try client.start()
             let initialized = try await client.request("initialize", .object([
