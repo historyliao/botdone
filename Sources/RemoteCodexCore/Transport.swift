@@ -72,15 +72,19 @@ public final class ProcessTransport: Transport {
     private func read(_ handle: FileHandle, group: DispatchGroup, isDiagnostic: Bool) {
         DispatchQueue(label: isDiagnostic ? "remote-codex.stderr" : "remote-codex.stdout").async { [weak self] in
             defer { try? handle.close(); group.leave() }
+            var bytes = [UInt8](repeating: 0, count: 65536)
             while true {
-                do {
-                    guard let data = try handle.read(upToCount: 65536), !data.isEmpty else { break }
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, !self.closed else { return }
-                        if isDiagnostic { self.onDiagnostic?(String(decoding: data, as: UTF8.self)) }
-                        else { self.onData?(data) }
-                    }
-                } catch { break }
+                let count = bytes.withUnsafeMutableBytes { buffer in
+                    Darwin.read(handle.fileDescriptor, buffer.baseAddress, buffer.count)
+                }
+                if count == -1 && errno == EINTR { continue }
+                guard count > 0 else { break }
+                let data = Data(bytes.prefix(count))
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.closed else { return }
+                    if isDiagnostic { self.onDiagnostic?(String(decoding: data, as: UTF8.self)) }
+                    else { self.onData?(data) }
+                }
             }
         }
     }

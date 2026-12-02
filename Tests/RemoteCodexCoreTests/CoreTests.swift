@@ -162,6 +162,15 @@ struct RPCClientTests {
         expectEqual(transport.sent.last?["error"]["code"], .number(-32601))
         client.close()
     }
+    func testProcessDeliversResponseBeforeServerExits() async throws {
+        let transport = ProcessTransport(executable: "/bin/sh", arguments: ["-c", "read line; printf '%s\\n' '{\"id\":\"1\",\"result\":{\"ok\":true}}'; read line"])
+        let client = RPCClient(transport: transport)
+        defer { client.close() }
+        try client.start()
+        let result = try await client.request("initialize", timeout: 1)
+        expectEqual(result["ok"], .bool(true))
+    }
+
     func testClosedProcessInputFailsWithoutSIGPIPE() async throws {
         let transport = ProcessTransport(executable: "/bin/sh", arguments: ["-c", "exec 0<&-; sleep 1"])
         let client = RPCClient(transport: transport)
@@ -414,6 +423,7 @@ struct CoreChecks {
             ("Request timeout", { try await rpc.testTimeoutClosesConnectionAndRejectsFurtherWrites() }),
             ("Disconnect pending request", { try await rpc.testDisconnectResolvesPendingRequests() }),
             ("Unsupported request", { try rpc.testUnknownServerRequestsAreRejected() }),
+            ("Response while backend remains alive", { try await rpc.testProcessDeliversResponseBeforeServerExits() }),
             ("Closed stdin does not terminate the client", { try await rpc.testClosedProcessInputFailsWithoutSIGPIPE() }),
             ("Process pipe drainage", { try await rpc.testProcessTransportSeparatesDiagnosticsAndDrainsBeforeExit() }),
             ("Handshake and execution policies", { try await sessions.testConnectionOrderingAndSafeThreadPolicy() }),
