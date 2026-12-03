@@ -18,7 +18,7 @@
 
 本文区分已确认的源码行为、本机协议实测和拟实现方案，不把 ACP 通用规范中的所有能力视为当前 DSH 已支持的能力。关键源码引用见文末，均指向固定 commit。
 
-已在临时 `DSH_HOME` 中启动本机 DSH，验证 `initialize` 成功、`protocolVersion: 1`、`session/list` 返回空列表、`session/load` 返回 `-32601 Method not found`。未发送 `session/new` 或 `session/prompt`。本次没有验证目标 Linux 服务器的 DSH 安装、凭据、模型回复、工具执行和权限交互；这些属于实施后的验收项。本机初始化返回的 `agentInfo.version` 是 `0.0.1`，不能用它替代 CLI 的包版本。
+已在临时 `DSH_HOME` 中启动本机 DSH，验证 `initialize` 成功、`protocolVersion: 1`、`session/list` 返回空列表、`session/load` 返回 `-32601 Method not found`。这轮本机握手检查未发送 `session/new` 或 `session/prompt`。随后用户提供的远端 ACP 日志已验证模型回复、远端查询命令、单次允许审批及本轮结算；workspace-write 沙箱不可用，查询经用户单次批准后以 danger-full-access 执行。远端版本、多轮上下文、取消及恢复仍待补充记录，详见 [手动验收结果](deepseek-harness-acp-manual-verification.md#2026-12-03-远端手动验证结果)。本机初始化返回的 `agentInfo.version` 是 `0.0.1`，不能用它替代 CLI 的包版本。
 
 ## 2. 产品范围
 
@@ -237,7 +237,7 @@ DSH 列表按源码中的创建时间及 ID 排序，只返回持久化且可恢
 - 上下文恢复但无全文回放、已有活动会话恢复失败、关闭保留持久化记录。
 - 凭据错误、模型请求失败、未支持的客户端 fs/terminal 请求不会导致 Mac 执行远端工具。
 
-当前验证只覆盖文档中的本机握手事实及源码分析。本文中的 prompt、审批和会话恢复示例是基于固定版本源码的协议示意，并未作为真实模型端到端结果展示。
+当前验证包括本机握手检查、源码分析及用户提供的远端模型/工具/单次审批成功日志。手动链路通过不代表 macOS 客户端已实现 DSH 接入，也不代表沙箱、取消或会话恢复已通过验收。具体覆盖与未覆盖项见手动指南中的验收记录。
 
 ## 源码引用
 

@@ -14,7 +14,7 @@ Mac 终端：输入一行 JSON
         └─ 通过 SSH stdout 返回 JSON 响应和通知
 ```
 
-当前 macOS 程序尚未实现 DSH 接入，本指南可独立于客户端运行。本文的任务及审批示例来自已核对的官方源码，不表示目标服务器上的模型任务已经测试通过。
+当前 macOS 程序尚未实现 DSH 接入，本指南可独立于客户端运行。协议步骤以已核对的官方源码为依据；已完成的远端测试及限制见文末验收记录。
 
 ## 1. 准备服务器与路径
 
@@ -255,6 +255,7 @@ SSH 连接持续到主动退出、网络断开或远端进程结束。直接断�
 | JSON 解析报错 | 整条 JSON 必须在一行，保留 jsonrpc 字段，去掉 Markdown 围栏、空行和实际换行。 |
 | 收到 error 而非 result | 该请求失败；按 error.code/message 排查，不视为成功。 |
 | 握手成功，但 prompt 报认证或模型错误 | ACP 连接与模型服务认证是两件事，检查远端 ACP profile 的模型配置和凭据。 |
+| `workspace-write` 无可用沙箱后端 | 远端无法以所请求的沙箱模式运行工具。模型如申请 danger-full-access，应核对具体命令再选择单次允许或拒绝；此授权不表示沙箱已修复。长期使用需检查远端 bubblewrap/Landlock 等后端。 |
 | 没有立即出现逐字回复 | 本版本按已提交消息更新；检查是否等待模型、工具或权限审批。不要重复提交。 |
 | cancel 后没有新响应 | cancel 是通知；应观察原 prompt 请求是否以 cancelled 等原因结算。 |
 | `a prompt is already in flight for this session` | 等待已有 prompt 结算，或先取消，不能并发提交。 |
@@ -276,6 +277,40 @@ SSH 连接持续到主动退出、网络断开或远端进程结束。直接断�
 | 停止 | 运行期间发送取消，原 prompt 正确结算；未覆盖则单独记录。 |
 | 持久化恢复 | close 后可列出；新连接 resume 后能回答此前标记。 |
 
-截至文档编写，本机已实测临时 DSH_HOME 下的 initialize、空会话列表，以及 session/load 返回 -32601；没有运行本指南中的真实模型、工具、权限或恢复测试。操作者应记录目标服务器的 DSH 版本及每项实际结果。
+### 2026-12-03 远端手动验证结果
+
+证据来自用户在 Mac 终端执行并提供的 ACP 原始消息。本记录未重新运行任务；远端 CLI 版本未随这段日志提供，不能直接认定与源码分析基线版本相同。
+
+| 检查项 | 实际结果 | 证据 |
+| --- | --- | --- |
+| SSH / ACP 双向消息 | 通过 | 同一 session 收到工具更新、数字 ID 的审批请求，并成功回传响应。 |
+| 模型回复 | 通过 | 收到 `agent_message_chunk`，报告实际命令结果。 |
+| 远端命令执行 | 通过，使用本次授权的无沙箱模式 | 对应 toolCallId 的 `tool_call_update.status` 为 `completed`，返回下表中的真实输出。 |
+| 单次允许审批 | 通过 | 审批请求 ID 为数字 `0`，选择 `allow-once` 后原工具完成。 |
+| 本轮结算 | 通过 | 原 prompt 请求 `"5"` 返回 `stopReason: end_turn`。 |
+| workspace-write 沙箱 | 不可用 | 首次工具返回没有可用 sandbox backend，拒绝以无隔离方式直接运行。 |
+| 审批拒绝 / 多轮上下文 / 取消 / 关闭后恢复 | 未覆盖 | 当前提供的日志未包含这些测试的完整结果。 |
+
+实际执行的命令：
+
+```sh
+pwd; hostname; uname -s
+```
+
+| 查询 | 输出 |
+| --- | --- |
+| pwd | `/data/lyy/opensource` |
+| hostname | `pcl-dev` |
+| uname -s | `Linux` |
+
+本次审批响应为以下消息。它仅用于记录已发生的交互，不能向其他待审批请求盲目重发；每次都应使用当前请求的原始 ID 并核对工具内容。
+
+```json
+{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}
+```
+
+实际时序为：workspace-write 执行失败 → agent 申请 danger-full-access → 客户端单次允许 → 工具完成 → agent 回复 → 原 prompt 结束。这验证了模型、远端工具、审批及任务结算链路，但不能作为沙箱正常工作的证据。没有修改远端沙箱设置或默认策略。
+
+此前本机独立握手检查还覆盖临时 DSH_HOME 下的 initialize、空会话列表，以及 session/load 返回 -32601。客户端的 DSH 接入代码仍未实现；多轮上下文、拒绝、取消和持久化恢复应按前文继续测试并记录。
 
 详细能力边界及未来客户端改造见 [DSH ACP 接入设计](deepseek-harness-acp-design.md)。Codex 的独立验证步骤见 [Codex 手动验证指南](manual-verification.md)，两者的 JSON 和生命周期不能混用。

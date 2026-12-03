@@ -54,7 +54,7 @@ make smoke
 
 ## DeepSeek Harness 接入规划
 
-计划在 remote 模式中增加 DeepSeek Harness 后端，通过 SSH 连接远端 `dsh --profile acp`。协议差异、能力边界、兼容迁移和实施验收见 [DSH ACP 接入设计](docs/deepseek-harness-acp-design.md)。目前仅有设计文档，尚未实现客户端接入。可先参照 [DSH ACP 手动测试指南](docs/deepseek-harness-acp-manual-verification.md)，直接在终端验证远端 DSH。
+计划在 remote 模式中增加 DeepSeek Harness 后端，通过 SSH 连接远端 `dsh --profile acp`。协议差异、能力边界、兼容迁移和实施验收见 [DSH ACP 接入设计](docs/deepseek-harness-acp-design.md)。目前仅有设计文档，尚未实现客户端接入。可先参照 [DSH ACP 手动测试指南](docs/deepseek-harness-acp-manual-verification.md)，直接在终端验证远端 DSH。该终端链路已由用户手动验证模型回复、远端查询命令及单次允许审批；当前远端 workspace-write 沙箱不可用，详见指南中的验收记录。
 
 ## 终端手动验证
 
