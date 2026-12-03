@@ -52,6 +52,10 @@ make smoke
 
 本机验证环境为 arm64 macOS 26.0.1、Swift 6.2.3、codex-cli 0.173.0。已在一台 Linux 服务器验证 SSH 连接、app-server 初始化及历史列表读取。模型回复和服务器沙箱执行仍需使用目标工作流验证，尚未列为已通过项。
 
+## DeepSeek Harness 接入规划
+
+计划在 remote 模式中增加 DeepSeek Harness 后端，通过 SSH 连接远端 `dsh --profile acp`。协议差异、能力边界、兼容迁移和实施验收见 [DSH ACP 接入设计](docs/deepseek-harness-acp-design.md)。目前仅有设计文档，尚未实现客户端接入。
+
 ## 终端手动验证
 
 可以不启动 macOS 客户端，在 Mac 终端通过 SSH 启动远端 app-server，手工验证握手、多轮对话、命令执行、审批、停止和会话恢复。完整步骤见 [终端手动验证指南](docs/manual-verification.md)。
