@@ -4,6 +4,8 @@
 
 本轮仅新增设计文档和 README 入口，不修改 Swift 源码、构建脚本或运行中的客户端。
 
+终端操作步骤见 [DSH ACP 手动测试指南](deepseek-harness-acp-manual-verification.md)，可在客户端接入实现前独立验证。
+
 ## 1. 依据与验证边界
 
 设计基于直接阅读以下开源仓库的固定版本源码：
