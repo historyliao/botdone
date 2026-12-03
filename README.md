@@ -87,6 +87,7 @@ make smoke-dsh DSH_HOST=anvildev DSH_PATH=/data/lyy/.nvm/versions/node/v24.21.0/
 - [DSH ACP 终端手动测试](docs/deepseek-harness-acp-manual-verification.md)
 - [DSH ACP 协议设计及源码依据](docs/deepseek-harness-acp-design.md)
 - [当前客户端架构](DESIGN.md)
+- [Bot 持久连接与重启恢复方案（待实现）](docs/persistent-connections-design.md)
 
 JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、空行或中间的真实换行。
 
