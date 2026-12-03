@@ -6,249 +6,329 @@ struct ContentView: View {
     @State private var editing: ServerProfile?
     @State private var draft = ""
     @State private var followOutput = true
-    @State private var showDiagnostics = false
+    @State private var showInspector = true
     @State private var expanded: Set<String> = []
+    private var accent: Color { store.backend == .dsh ? .purple : .blue }
+    private var tools: [TimelineEntry] { store.timeline.entries.filter { !$0.isMessage } }
 
     var body: some View {
         NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 340)
+            sidebar.navigationSplitViewColumnWidth(min: 245, ideal: 265, max: 330)
         } detail: {
-            VStack(spacing: 0) {
-                header
-                if let error = store.errorMessage { errorBanner(error) }
-                conversation
-                if let prompt = store.prompts.first {
-                    Label("\(prompt.title) · \(store.prompts.count) 个待处理请求", systemImage: "hand.raised.fill")
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                        .background(.orange.opacity(0.12))
-                }
-                if showDiagnostics {
-                    ScrollView {
-                        Text(store.diagnostics.isEmpty ? "暂无诊断信息" : store.diagnostics)
-                            .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    header
+                    if let error = store.errorMessage { errorBanner(error) }
+                    if let notice = store.historyNotice {
+                        Label(notice, systemImage: "clock.arrow.circlepath")
+                            .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12).background(.blue.opacity(0.05))
                     }
-                    .frame(height: 130).background(.background.secondary)
+                    conversation
+                    composer
+                }.frame(minWidth: 420, maxWidth: .infinity)
+                if showInspector {
+                    Divider()
+                    inspector.frame(width: 280)
                 }
-                composer
-            }
-            .background(Color(nsColor: .textBackgroundColor))
+            }.background(Color(nsColor: .textBackgroundColor))
         }
-        .sheet(item: $editing) { profile in
-            ProfileEditor(profile: profile) { try store.saveProfile($0) }
-        }
+        .sheet(item: $editing) { profile in ProfileEditor(profile: profile) { try store.saveProfile($0) } }
         .sheet(item: Binding(get: { store.prompts.first }, set: { _ in })) { prompt in
-            PromptView(prompt: prompt, entries: store.timeline.entries) { accept, answers in
+            PromptView(prompt: prompt, entries: store.timeline.entries, stop: { Task { await store.stop() } }) { accept, answers in
                 store.answer(prompt, accept: accept, answers: answers)
-            }
-            .id(prompt.id)
-            .interactiveDismissDisabled()
+            }.id(prompt.id).interactiveDismissDisabled()
         }
         .toolbar {
             ToolbarItem {
-                Button { showDiagnostics.toggle() } label: { Image(systemName: "terminal") }
-                    .help("显示连接诊断")
+                Button { showInspector.toggle() } label: { Image(systemName: "sidebar.right") }.help("显示运行详情")
             }
         }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "network").font(.title2).foregroundStyle(.blue)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Remote Codex").font(.headline)
-                    Text("SSH 工作空间").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 11) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
+                    .frame(width: 40, height: 40).background(.blue.gradient, in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("remote-agent").font(.system(size: 18, weight: .semibold))
+                    Text("远程 Agent 工作台").font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer()
+            }.padding(18)
+            sectionHeading("AGENT 连接") {
                 Button { editing = ServerProfile() } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless).disabled(store.connected || store.busy).help("添加服务器")
-            }.padding(16)
-            if store.profiles.isEmpty {
-                Button("添加服务器") { editing = ServerProfile() }.padding(.horizontal, 16).padding(.bottom, 12)
-            } else {
-                Picker("服务器", selection: Binding(get: { store.selectedID }, set: { store.select($0) })) {
-                    ForEach(store.profiles) { profile in Text(profile.name).tag(Optional(profile.id)) }
-                }
-                .labelsHidden().padding(.horizontal, 12).disabled(store.connected || store.busy)
+                    .disabled(store.connected || store.busy).help("创建连接")
+            }
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(store.profiles) { profile in
+                        Button { store.select(profile.id) } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: profile.backend.symbol).font(.system(size: 15))
+                                    .foregroundStyle(profile.backend == .dsh ? Color.purple : .blue)
+                                    .frame(width: 30, height: 30).background(.background, in: RoundedRectangle(cornerRadius: 8))
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(profile.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                                    Text(profile.backend.badge).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 2)
+                                if store.selectedID == profile.id {
+                                    Circle().fill(store.connected ? .green : .blue).frame(width: 7, height: 7).padding(.top, 9)
+                                }
+                            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(store.selectedID == profile.id ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(store.connected || store.busy)
+                    }
+                    if store.profiles.isEmpty {
+                        Button { editing = ServerProfile() } label: {
+                            Label("添加第一个 Agent", systemImage: "plus.circle").frame(maxWidth: .infinity).padding(12)
+                        }.buttonStyle(.plain).foregroundStyle(.blue)
+                    }
+                }.padding(.horizontal, 10)
+            }.frame(maxHeight: min(CGFloat(max(store.profiles.count, 1)) * 66 + 14, 210))
+            if store.selectedProfile != nil {
                 HStack {
-                    Button("编辑") { editing = store.selectedProfile }.disabled(store.connected || store.busy)
-                    Button("删除", role: .destructive) { store.removeProfile() }.disabled(store.connected || store.busy)
+                    Button { editing = store.selectedProfile } label: { Image(systemName: "slider.horizontal.3") }.help("编辑连接")
+                        .disabled(store.connected || store.busy)
+                    Button(role: .destructive) { store.removeProfile() } label: { Image(systemName: "trash") }.help("删除连接")
+                        .disabled(store.connected || store.busy)
                     Spacer()
                     if store.connected {
-                        Button("断开") { store.disconnect() }.disabled(store.locked)
+                        Button("断开") { Task { await store.disconnectGracefully() } }.disabled(store.locked)
                     } else {
-                        Button("连接") { Task { await store.connect() } }.disabled(store.busy)
-                            .keyboardShortcut("r", modifiers: [.command, .shift])
+                        Button("连接") { Task { await store.connect() } }.buttonStyle(.borderedProminent)
+                            .disabled(store.busy).keyboardShortcut("r", modifiers: [.command, .shift])
                     }
-                }
-                .controlSize(.small).padding(12)
-                .disabled(store.selectedProfile == nil)
+                }.buttonStyle(.borderless).controlSize(.small).padding(14)
             }
-            Divider()
-            HStack {
-                Text("会话").font(.subheadline.weight(.semibold))
-                Spacer()
+            Divider().padding(.horizontal, 14)
+            sectionHeading("工作会话") {
                 Button { Task { await store.refreshThreads() } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("刷新会话列表")
+                    .disabled(!store.connected || store.locked || !store.canListSessions).help("刷新会话")
                 Button { Task { await store.newThread() } } label: { Image(systemName: "square.and.pencil") }
-                    .help("新建会话 ⌘N")
+                    .disabled(!store.connected || store.locked).help("新建会话 ⌘N")
             }
-            .buttonStyle(.borderless).padding(14).disabled(!store.connected || store.locked)
             ScrollView {
-                LazyVStack(spacing: 5) {
+                LazyVStack(spacing: 4) {
                     ForEach(store.threads) { thread in
                         Button { Task { await store.openThread(thread.id) } } label: {
                             HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "bubble.left").padding(.top, 2)
+                                Image(systemName: thread.id == store.threadID ? "bubble.left.and.bubble.right.fill" : "bubble.left")
+                                    .foregroundStyle(thread.id == store.threadID ? accent : .secondary)
                                 Text(thread.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .font(.system(size: 12)).padding(10)
-                            .background(store.threadID == thread.id ? Color.accentColor.opacity(0.12) : .clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(!store.connected || store.locked)
+                            }.font(.system(size: 12)).padding(11)
+                                .background(store.threadID == thread.id ? accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(!store.connected || store.locked || (!store.canResumeSessions && thread.id != store.threadID))
                     }
                     if store.nextCursor != nil {
-                        Button("加载更多") { Task { await store.refreshThreads(more: true) } }
-                            .disabled(!store.connected || store.locked).padding(8)
+                        Button("加载更多") { Task { await store.refreshThreads(more: true) } }.disabled(store.locked || !store.connected).padding(8)
                     }
                     if store.threads.isEmpty {
-                        Text(store.connected ? "暂无会话，发送消息即可开始" : "连接后查看远端会话")
-                            .font(.caption).foregroundStyle(.secondary).padding()
+                        Text(store.connected ? "新建会话，开始一项任务" : "连接后查看远端会话")
+                            .font(.caption).foregroundStyle(.tertiary).padding(.vertical, 24)
                     }
-                }.padding(.horizontal, 8)
+                }.padding(.horizontal, 10)
             }
             Divider()
-            Label("密钥由系统 SSH 管理", systemImage: "lock.shield")
-                .font(.caption).foregroundStyle(.secondary).padding(14)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
+            HStack(spacing: 7) {
+                Image(systemName: "lock.shield")
+                Text("SSH 加密 · 系统密钥认证")
+            }.font(.caption2).foregroundStyle(.secondary).padding(16)
+        }.background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func sectionHeading<Actions: View>(_ title: String, @ViewBuilder actions: () -> Actions) -> some View {
+        HStack {
+            Text(title).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            Spacer()
+            actions()
+        }.buttonStyle(.borderless).padding(.horizontal, 18).padding(.vertical, 12)
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            Circle().fill(store.connected ? .green : .gray).frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(store.selectedProfile?.name ?? "选择远程工作空间").font(.headline)
-                Text(store.selectedProfile.map { "\($0.host) · \($0.directory)" } ?? "连接服务器，在真实项目中与 Codex 协作")
+            Image(systemName: store.backend.symbol).foregroundStyle(accent)
+                .font(.title2).frame(width: 42, height: 42).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(store.selectedProfile?.name ?? "Agent 工作空间").font(.headline)
+                    Text(store.backend.badge).font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 6).padding(.vertical, 3).background(accent.opacity(0.09), in: Capsule()).foregroundStyle(accent)
+                }
+                Text(store.selectedProfile.map { "\($0.host)  /  \($0.directory)" } ?? "通过 SSH 连接 Codex 或 DeepSeek Harness")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
             }
             Spacer()
-            if store.busy { ProgressView().controlSize(.small) }
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(store.status).font(.caption.weight(.medium))
-                if !store.model.isEmpty { Text(store.model).font(.caption2).foregroundStyle(.secondary) }
-            }
+            HStack(spacing: 6) {
+                if store.busy { ProgressView().controlSize(.small) }
+                else { Circle().fill(store.running ? Color.orange : (store.connected ? .green : .gray)).frame(width: 6, height: 6) }
+                Text(store.status).font(.caption)
+            }.padding(.horizontal, 10).padding(.vertical, 7).background(.background, in: Capsule())
         }.padding(18).background(.background.secondary)
     }
 
     private func errorBanner(_ error: String) -> some View {
-        HStack(alignment: .top) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.circle")
-            Text(error).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            Text(error).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).lineLimit(8)
             Button { store.errorMessage = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
-        }
-        .font(.callout).foregroundStyle(.red).padding(12).background(.red.opacity(0.06))
+        }.font(.callout).foregroundStyle(.red).padding(12).background(.red.opacity(0.05))
     }
 
     private var conversation: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     if store.timeline.entries.isEmpty {
-                        VStack(alignment: .leading, spacing: 15) {
-                            Image(systemName: "terminal.fill").font(.system(size: 35)).foregroundStyle(.blue)
-                            Text("在远程机器上开始协作").font(.title2.weight(.semibold))
-                            Text("连接服务器后，可以让 Codex 阅读项目、解释代码，或执行修改。文件和命令都在远端运行。")
-                                .foregroundStyle(.secondary)
-                            Text("例如：梳理当前项目结构，并说明主要入口。")
-                                .font(.callout).padding(14).background(.blue.opacity(0.06))
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }.frame(maxWidth: 600, alignment: .leading).padding(.vertical, 70)
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text(store.historyNotice == nil ? "从一个任务开始" : "继续这个会话").font(.system(size: 27, weight: .semibold))
+                            Text(store.historyNotice == nil ? "选择远端 Agent，让它在真实工作目录中阅读代码、执行命令并完成任务。" : "远端上下文已恢复。发送新消息继续工作，此后收到的内容会显示在这里。")
+                                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                Label("Codex", systemImage: "terminal")
+                                Label("DeepSeek Harness", systemImage: "sparkles")
+                            }.font(.caption).foregroundStyle(.secondary)
+                            Button { draft = "梳理当前项目结构，说明主要入口，不要修改文件。" } label: {
+                                HStack {
+                                    Image(systemName: "folder.badge.gearshape")
+                                    Text("梳理项目结构与主要入口")
+                                    Spacer()
+                                    Image(systemName: "arrow.up.left")
+                                }.font(.callout).padding(16).background(accent.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                            }.buttonStyle(.plain).disabled(!store.connected)
+                        }.padding(.vertical, 65).padding(.horizontal, 8)
                     }
                     ForEach(store.timeline.entries) { entry in entryView(entry) }
                     Color.clear.frame(height: 1).id("bottom")
-                }.padding(24).frame(maxWidth: 900).frame(maxWidth: .infinity)
-            }
-            .onChange(of: store.timeline.entries) { _, _ in
-                if followOutput { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
+                }.padding(22).frame(maxWidth: 880).frame(maxWidth: .infinity)
+            }.onChange(of: store.timeline.entries) { _, _ in if followOutput { proxy.scrollTo("bottom", anchor: .bottom) } }
         }
     }
 
     @ViewBuilder
     private func entryView(_ entry: TimelineEntry) -> some View {
         if entry.isMessage {
-            VStack(alignment: .leading, spacing: 8) {
-                Label(entry.title, systemImage: entry.kind == "userMessage" ? "person.crop.circle" : "sparkles")
-                    .font(.caption.weight(.semibold)).foregroundStyle(entry.kind == "userMessage" ? Color.secondary : .blue)
-                if entry.kind == "userMessage" {
-                    Text(entry.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(.init(entry.text)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(16)
-            .background(entry.kind == "userMessage" ? Color.blue.opacity(0.06) : .clear)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: entry.kind == "userMessage" ? "person.fill" : store.backend.symbol)
+                    .font(.system(size: 13)).foregroundStyle(entry.kind == "userMessage" ? Color.secondary : accent)
+                    .frame(width: 28, height: 28).background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(entry.kind == "userMessage" ? "你" : store.backend.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    if entry.kind == "userMessage" { Text(entry.text).textSelection(.enabled) }
+                    else { Text(.init(entry.text)).textSelection(.enabled) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(14).background(entry.kind == "userMessage" ? accent.opacity(0.04) : .clear, in: RoundedRectangle(cornerRadius: 12))
         } else {
             DisclosureGroup(isExpanded: Binding(get: { expanded.contains(entry.id) }, set: { value in
                 if value { expanded.insert(entry.id) } else { expanded.remove(entry.id) }
             })) {
                 ScrollView(.horizontal) {
-                    Text(entry.text.isEmpty ? "等待输出…" : entry.text)
-                        .font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                    Text(entry.text.isEmpty ? "等待输出…" : entry.text).font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled).padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
                 }
             } label: {
-                HStack {
-                    Image(systemName: entry.kind == "commandExecution" ? "terminal" : "doc.text")
+                HStack(spacing: 8) {
+                    Image(systemName: entry.status == "failed" ? "exclamationmark.circle" : "wrench.and.screwdriver")
+                        .foregroundStyle(entry.status == "failed" ? Color.orange : .secondary)
                     Text(entry.title).lineLimit(1)
                     Spacer()
                     Text(entry.status).font(.caption2).foregroundStyle(.secondary)
                 }.font(.callout)
-            }
-            .padding(12).background(.background.secondary).clipShape(RoundedRectangle(cornerRadius: 9))
+            }.padding(12).background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
     private var composer: some View {
         VStack(spacing: 10) {
             HStack {
-                Toggle("跟随输出", isOn: $followOutput).toggleStyle(.checkbox).font(.caption)
+                Toggle("跟随输出", isOn: $followOutput).toggleStyle(.checkbox).font(.caption2)
                 Spacer()
-                Text("⌘ Return 发送").font(.caption).foregroundStyle(.secondary)
+                Text("⌘ Return 发送").font(.caption2).foregroundStyle(.tertiary)
             }
             HStack(alignment: .bottom, spacing: 12) {
-                TextEditor(text: $draft)
-                    .font(.body).scrollContentBackground(.hidden).frame(minHeight: 60, maxHeight: 120)
-                    .padding(6).background(.background.secondary)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                TextEditor(text: $draft).font(.body).scrollContentBackground(.hidden)
+                    .frame(minHeight: 55, maxHeight: 110).padding(8)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
                     .disabled(!store.connected || store.locked)
                     .overlay(alignment: .topLeading) {
                         if draft.isEmpty {
-                            Text(store.connected ? "给远端 Codex 发送消息…" : "请先连接服务器")
-                                .foregroundStyle(.tertiary).padding(12).allowsHitTesting(false)
+                            Text(store.connected ? "向 \(store.backend.title) 描述任务…" : "连接 Agent 后开始对话")
+                                .foregroundStyle(.tertiary).padding(14).allowsHitTesting(false)
                         }
                     }
                 if store.running {
-                    Button { Task { await store.stop() } } label: { Label("停止", systemImage: "stop.fill") }
-                        .disabled(store.busy)
+                    Button { Task { await store.stop() } } label: { Image(systemName: "stop.fill"); Text(store.stopping ? "停止中" : "停止") }
+                        .disabled(store.busy || store.stopping)
                 } else {
                     Button {
                         let text = draft
-                        Task {
-                            if await store.send(text) { draft = "" }
-                        }
-                    } label: { Label("发送", systemImage: "arrow.up") }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
+                        Task { if await store.send(text) { draft = "" } }
+                    } label: { Image(systemName: "arrow.up"); Text("发送") }
+                    .buttonStyle(.borderedProminent).tint(accent).keyboardShortcut(.return, modifiers: .command)
                     .disabled(!store.connected || store.locked || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            Text("远端 workspace-write 沙箱 · 按需审批 · 断开连接后任务不保证继续")
-                .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            Text(store.backend == .dsh ? "DSH ACP · 更新已提交消息 · 权限由远端 profile 决定" : "Codex · workspace-write 沙箱 · 按需审批")
+                .font(.caption2).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(16).background(.background)
+    }
+
+    private var inspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text("运行详情").font(.headline)
+                VStack(alignment: .leading, spacing: 12) {
+                    detailRow("Agent", store.backend.title)
+                    detailRow("状态", store.status)
+                    detailRow("模型", store.model.isEmpty ? "由远端配置" : store.model)
+                    detailRow("传输", store.backend == .dsh ? "SSH / ACP v1" : "SSH / app-server")
+                    if let id = store.threadID {
+                        Text("SESSION").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                        Text(id).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                    }
+                }.padding(14).background(.background, in: RoundedRectangle(cornerRadius: 12))
+                HStack {
+                    statCard("工具记录", tools.count, color: accent)
+                    statCard("待审批", store.prompts.count, color: .orange)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("任务活动").font(.subheadline.weight(.semibold))
+                    if tools.isEmpty { Text("执行工具后在此显示状态").font(.caption).foregroundStyle(.tertiary) }
+                    ForEach(Array(tools.suffix(8))) { entry in
+                        HStack(alignment: .top, spacing: 8) {
+                            Circle().fill(entry.status == "failed" ? Color.orange : accent.opacity(0.7)).frame(width: 5, height: 5).padding(.top, 5)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(entry.title).font(.caption).lineLimit(2)
+                                Text(entry.status).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                DisclosureGroup("连接诊断") {
+                    Text(store.diagnostics.isEmpty ? "暂无诊断信息" : store.diagnostics)
+                        .font(.system(size: 10, design: .monospaced)).textSelection(.enabled).padding(.top, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.caption)
+                Label("文件与工具在服务器上运行", systemImage: "server.rack").font(.caption2).foregroundStyle(.tertiary)
+            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        }.background(Color(nsColor: .windowBackgroundColor).opacity(0.6))
+    }
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(title).foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
+        }.font(.caption)
+    }
+    private func statCard(_ title: String, _ count: Int, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(String(count)).font(.system(size: 23, weight: .semibold, design: .rounded)).foregroundStyle(color)
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(13).background(.background, in: RoundedRectangle(cornerRadius: 10))
     }
 }

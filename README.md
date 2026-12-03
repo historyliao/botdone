@@ -1,17 +1,20 @@
-# Remote Codex
+# remote-agent
 
-原生 macOS SSH 对话客户端。界面运行在 Mac 上，Codex、项目文件、命令执行和模型服务配置位于远端机器。
+原生 macOS 远程 Agent 工作台。创建连接时选择 **Codex** 或 **DeepSeek Harness（DSH ACP）**，通过系统 SSH 在服务器的真实项目目录中对话和执行任务。
+
+界面分为连接与会话导航、对话工作区、运行详情三栏，显示当前 Agent、模型、任务状态、工具记录和待审批数量。可以保存多个连接，当前版本同时操作一个连接、一个前台任务。
 
 ## 使用
 
-1. 远端安装支持 `app-server --listen stdio://` 的 Codex，完成模型配置或登录。
-2. 在 Mac 终端先通过 SSH 登录目标机器，核对主机指纹，并确保密钥认证可用。
-3. 运行 `make run`，点击“添加服务器”。填写 SSH 主机别名、远端工作目录和 Codex 路径，保存后连接。
-4. 直接输入消息即可创建会话；也可以从侧栏选择历史会话。使用 ⌘ Return 发送、停止按钮中断当前任务。
+1. 在远端安装 Codex 或 DSH，完成对应后端的模型配置/登录。
+2. 在 Mac 终端先通过 SSH 登录服务器，核对主机指纹，确保密钥认证可用。
+3. 运行 `make run` 或双击 `dist/remote-agent.app`，点击连接区域的加号。
+4. 选择 Agent 类型，填写连接名称、SSH 别名、远端可执行路径和工作目录。DSH 默认 profile 为 `acp`。
+5. 保存并连接后，直接发送消息，或从会话列表恢复已有上下文。⌘ Return 发送，⌘N 新建会话；执行中可点击停止。
 
-已构建的程序位于 `dist/Remote Codex.app`，可直接双击打开。菜单中的“新建会话”快捷键为 ⌘N。
+已保存的 Codex 连接会继续读取，缺少 backend 字段的旧配置默认按 Codex 处理。程序改名为 remote-agent，同时保留旧版 bundle identifier 和配置路径以兼容现有连接。
 
-推荐在 `~/.ssh/config` 配置别名，程序会复用其中的用户名、端口、IdentityFile、ProxyJump 等系统 SSH 配置：
+推荐在 `~/.ssh/config` 配置别名：
 
 ```sshconfig
 Host my-dev
@@ -20,70 +23,87 @@ Host my-dev
     IdentityFile ~/.ssh/id_ed25519
 ```
 
-先在终端执行 `ssh my-dev` 核对指纹并验证登录，程序的主机字段填写 `my-dev`。端口、用户名、私钥路径可以留空。程序使用 BatchMode，仅支持无需交互的密钥/agent 登录，不支持密码、密钥口令弹窗和交互 MFA。
+主机字段填写 `my-dev`，用户名、端口和私钥路径可留空，遵从系统 SSH 配置。仅支持无需交互的密钥/agent 登录，不支持密码、密钥口令弹窗或交互 MFA。首次连接先在终端核对主机指纹。
 
-远端 Codex 通过 nvm 等方式安装时，非交互 SSH 的 PATH 可能不同。此时填写远端 Codex 的绝对可执行路径。客户端会把该路径所在目录加入远端 PATH，使同一 nvm 安装目录中的 node 可用。工作目录使用远端绝对路径，例如 `/data/lyy/project`；不要使用 `~`。历史列表按工作目录精确筛选，建议始终使用相同的目录路径。
+通过 nvm 安装的程序推荐填写远端绝对路径。客户端会把可执行文件所在目录加入远端 PATH，使同目录的 node 可用。工作目录必须是远端绝对路径，不使用 `~`。
 
-## 已实现
+本次 DSH 连接使用 `/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh`，工作目录为 `/data/lyy/opensource`。这些值属于服务器，其他环境应替换为实际路径。
 
-- 多个服务器配置，系统 SSH 密钥认证、主机指纹校验、超时和 keepalive。
-- 流式多轮对话、命令输出、文件修改与累计 diff。
-- 本次命令/文件审批、补充问题表单，以及未知后端请求的明确拒绝。
-- 远端历史会话分页、恢复、最近会话记忆；沿用会话模型/provider。
-- 连接诊断、错误提示、停止任务、退出时的活动任务提示。
+## 后端能力
 
-新建或恢复会话时设置 `on-request` 审批和 `workspace-write` 沙箱。审批是否触发由远端 Codex 的策略决定，并非每条命令都会询问。额外权限申请和 MCP 交互表单暂不支持，客户端回传拒绝；动态工具等未知服务端请求返回协议错误，不会自动批准。
+| 功能 | Codex | DSH ACP |
+| --- | --- | --- |
+| 启动 | `codex app-server --listen stdio://` | `dsh --profile acp` |
+| 文本对话 | 流式消息增量 | 按已提交的消息内容块更新 |
+| 工具记录 | 命令输出、文件变更、累计 diff | 通用工具名、输入、结果和状态 |
+| 权限审批 | 命令/文件审批及补充问题 | 后端提供的本次允许/拒绝选项 |
+| 历史 | 远端列表、恢复、历史条目 | 根据 capabilities 列表/恢复，不回放旧消息 |
+| 停止 | turn/interrupt | session/cancel，并等待原 prompt 结算 |
+| 模型 | 沿用远端会话配置 | 显示 profile 配置及返回的当前模型 |
+
+Codex 新建/恢复会话使用 `on-request` 审批和 `workspace-write` 沙箱。DSH 的权限由远端 profile 决定，不把 cwd 或 ACP 能力协商当成沙箱。`danger-full-access` 等申请会在审批面板中展示工具参数，客户端不会自动批准。
+
+DSH 长任务不使用管理请求的 30 秒超时；任务进行中仍可处理审批和停止。恢复时明确提示“上下文已恢复，历史消息不回放”，只显示本客户端已接收的内容。同连接内切换会话保留已见消息，跨连接不额外读取私有历史文件。
+
+当前 DSH 客户端只支持文本对话和通用工具内容，不提供模型切换控件、图片、交互式终端、文件代理或 DSH 专用计划/展示卡片。未知客户端请求返回错误，不在 Mac 上代执行远端工具。
 
 ## 构建与验证
 
-需要 macOS 14+、Swift 6 工具链和 Command Line Tools。无第三方包依赖。
+需要 macOS 14+、Swift 6 工具链和 Command Line Tools；无第三方包依赖。所有构建与检查通过 make：
 
 ```sh
-make app
-make test
+make check
+make test-long
 make smoke
 ```
 
-- `make app`：Release 构建、打包并进行本机 ad-hoc 签名；输出 `dist/Remote Codex.app`。
-- `make test`：运行独立的 Swift 核心检查程序，覆盖 SSH 参数、真实进程管道、协议分片、超时、断线、审批、历史恢复和事件顺序。无需 XCTest 或完整 Xcode。
-- `make smoke`：在临时 CODEX_HOME 中连接本机真实 Codex，检查初始化和历史列表读取，不启动模型任务。可通过 `make smoke CODEX=/absolute/path/to/codex` 指定路径。
-- `make check`：核心检查和 Release .app 构建。
+- `make app`：Release 构建、打包并 ad-hoc 签名，输出 `dist/remote-agent.app`。
+- `make test`：核心检查，包含原 Codex 回归、旧配置迁移、ACP 信封、审批、取消、消息合并和恢复边界。无需 XCTest 或完整 Xcode。
+- `make test-long`：保持 ACP prompt 超过 30 秒，验证不会被管理请求超时误杀，约需 31 秒。
+- `make smoke`：临时 CODEX_HOME 中的真实本机 Codex 握手及列表检查，不调用模型。
+- `make check`：核心检查与 Release .app 构建。
 - `make run`：构建并打开程序。
 
-本机验证环境为 arm64 macOS 26.0.1、Swift 6.2.3、codex-cli 0.173.0。已在一台 Linux 服务器验证 SSH 连接、app-server 初始化及历史列表读取。模型回复和服务器沙箱执行仍需使用目标工作流验证，尚未列为已通过项。
+可显式运行真实远端 DSH 检查：
 
-## DeepSeek Harness 接入规划
+```sh
+make smoke-dsh DSH_HOST=anvildev DSH_PATH=/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh DSH_CWD=/data/lyy/opensource
+```
 
-计划在 remote 模式中增加 DeepSeek Harness 后端，通过 SSH 连接远端 `dsh --profile acp`。协议差异、能力边界、兼容迁移和实施验收见 [DSH ACP 接入设计](docs/deepseek-harness-acp-design.md)。目前仅有设计文档，尚未实现客户端接入。可先参照 [DSH ACP 手动测试指南](docs/deepseek-harness-acp-manual-verification.md)，直接在终端验证远端 DSH。该终端链路已由用户手动验证模型回复、远端查询命令及单次允许审批；当前远端 workspace-write 沙箱不可用，详见指南中的验收记录。
+此检查使用实际 SessionStore 和 SSH 创建一个持久化测试会话，调用模型只回复标记，再关闭会话；不会自动批准任何权限，也不要求执行工具。检查失败或意外出现权限申请时尝试取消并关闭连接。
 
-## 终端手动验证
+2026-12-03 验证环境为 arm64 macOS 26.0.1、Swift 6.2.3。27 项核心检查、31 秒长请求检查、Release 构建及真实 DSH SSH 模型对话检查已通过。实际界面验证了创建 DSH 连接、模型回复、运行中停止、优雅断开及重连后的上下文恢复，旧 Codex 连接保留。Codex 既有回归继续通过，模型/工具测试按各自指南中的记录区分覆盖范围。
 
-可以不启动 macOS 客户端，在 Mac 终端通过 SSH 启动远端 app-server，手工验证握手、多轮对话、命令执行、审批、停止和会话恢复。完整步骤见 [终端手动验证指南](docs/manual-verification.md)。
+## 手动验证与设计
 
-协议按一行一条 JSON 解析。粘贴时不要带代码框标记、空行或 JSON 中间的真实换行；指南提供了短初始化消息，并说明 `EOF while parsing a string` 等解析错误的处理方式。
+- [Codex 终端手动验证](docs/manual-verification.md)
+- [DSH ACP 终端手动测试](docs/deepseek-harness-acp-manual-verification.md)
+- [DSH ACP 协议设计及源码依据](docs/deepseek-harness-acp-design.md)
+- [当前客户端架构](DESIGN.md)
+
+JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、空行或中间的真实换行。
 
 ## 数据与连接生命周期
 
-服务器配置和每个配置最近的会话 ID 存在 `~/Library/Application Support/RemoteCodex/servers.json`，不保存私钥内容、密码或模型凭据。对话历史保存在远端 Codex。
+连接及后端分别使用的最近会话 ID 保存在 `~/Library/Application Support/RemoteCodex/servers.json`，继续使用旧目录以保留已有数据，不保存私钥内容、密码或模型凭据。实际对话上下文保存在远端。
 
-第一版直接通过 SSH 启动 stdio app-server，不采用常驻 proxy 模式。断网或退出程序后，不保证正在执行的任务继续；“断开连接”不等于可靠取消任务。需要停止时，先点击停止，等待“已停止”状态。断线或请求超时后重连会恢复最近会话，不自动重发用户输入，以避免重复执行副作用操作。
+两个后端都通过 SSH stdio 启动，不保证断线后任务继续。DSH 正常切换/退出时先关闭会话并保留持久化记录；运行中停止等待后端确认。异常断线后不自动重发任务，避免重复执行。
 
-客户端限制单条输入为 256 KB、单条协议消息为 16 MB，并截断超长输出的显示；远端保留的历史不受显示截断影响。
+单条输入限 256 KB，单条协议消息限 16 MB；界面截断超长输出，远端记录不因显示截断而被删除。
 
 ## 代码结构
 
 ```text
 Sources/
-  RemoteCodex/           SwiftUI 界面和应用生命周期
+  RemoteCodex/              SwiftUI 工作台与应用生命周期（构建产品为 RemoteAgent）
   RemoteCodexCore/
-    ServerProfile.swift  SSH 参数与配置存储
-    Transport.swift      子进程、输入输出、退出回调
-    RPCClient.swift      双向 JSON-RPC、超时和断线
-    SessionStore.swift   会话、任务、历史与审批状态
-    Timeline.swift       历史/流式条目的合并
-    JSON.swift           JSON 值和逐行字节解析
-Tests/RemoteCodexCoreTests/  独立核心检查程序
-scripts/                    .app 元数据和真实后端握手检查
+    ServerProfile.swift     后端类型、旧配置兼容与 SSH 启动参数
+    Transport.swift         子进程及双向管道
+    RPCClient.swift         JSON-RPC 信封、请求匹配、控制请求超时
+    DshACPClient.swift      ACP 握手、会话、长 prompt、取消和关闭
+    SessionStore.swift      Codex 流程与 DSH 会话/审批的界面状态
+    Timeline.swift          消息和工具条目的合并
+    JSON.swift              JSON 值与逐行解析
+Tests/RemoteCodexCoreTests/  独立检查程序及可选真实 DSH 检查
+scripts/                    .app 元数据和 Codex 握手检查
 ```
-
-完整设计见 [DESIGN.md](DESIGN.md)。

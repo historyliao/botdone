@@ -14,7 +14,7 @@ Mac 终端：输入一行 JSON
         └─ 通过 SSH stdout 返回 JSON 响应和通知
 ```
 
-当前 macOS 程序尚未实现 DSH 接入，本指南可独立于客户端运行。协议步骤以已核对的官方源码为依据；已完成的远端测试及限制见文末验收记录。
+remote-agent 已提供 DSH ACP 接入；本指南仍可独立于客户端运行。协议步骤以已核对的官方源码为依据；已完成的远端测试及限制见文末验收记录。
 
 ## 1. 准备服务器与路径
 
@@ -311,6 +311,12 @@ pwd; hostname; uname -s
 
 实际时序为：workspace-write 执行失败 → agent 申请 danger-full-access → 客户端单次允许 → 工具完成 → agent 回复 → 原 prompt 结束。这验证了模型、远端工具、审批及任务结算链路，但不能作为沙箱正常工作的证据。没有修改远端沙箱设置或默认策略。
 
-此前本机独立握手检查还覆盖临时 DSH_HOME 下的 initialize、空会话列表，以及 session/load 返回 -32601。客户端的 DSH 接入代码仍未实现；多轮上下文、拒绝、取消和持久化恢复应按前文继续测试并记录。
+此前本机独立握手检查还覆盖临时 DSH_HOME 下的 initialize、空会话列表，以及 session/load 返回 -32601。该次手工测试未覆盖多轮、拒绝、取消和恢复。后续 remote-agent 客户端验证见下节。
 
-详细能力边界及未来客户端改造见 [DSH ACP 接入设计](deepseek-harness-acp-design.md)。Codex 的独立验证步骤见 [Codex 手动验证指南](manual-verification.md)，两者的 JSON 和生命周期不能混用。
+### 2026-12-03 remote-agent 客户端验证
+
+实际使用新版 SwiftUI 工作台创建 DSH 连接，保留已有 Codex 配置；通过服务器上的 DeepSeek-V4.1-Flash 收到 REMOTE_AGENT_UI_OK 回复，确认任务结算和运行中停止按钮可用。随后启动一个仅要求文本回复的任务并点击停止，界面收到后端结算并显示“已停止”。
+
+优雅断开后重连同一 sessionId，界面提示不回放历史消息；再次询问首次英文标记，模型正确返回 REMOTE_AGENT_UI_OK，证明恢复的是原有上下文。此次客户端验证没有自动批准权限或执行工具。权限/工具的真实运行证据仍为上一节的用户手工记录；客户端的审批映射和工具合并另有自动检查覆盖。
+
+详细能力边界与客户端设计见 [DSH ACP 接入设计](deepseek-harness-acp-design.md)。Codex 的独立验证步骤见 [Codex 手动验证指南](manual-verification.md)，两者的 JSON 和生命周期不能混用。

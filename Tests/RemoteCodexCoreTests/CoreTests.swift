@@ -370,6 +370,228 @@ struct SessionStoreTests {
 }
 
 @MainActor
+struct DshTests {
+    private func fixture(capabilities: Bool = true) throws -> (SessionStore, FakeTransport, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let transport = FakeTransport()
+        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("servers.json")), makeTransport: { _ in transport })
+        var profile = ServerProfile()
+        profile.backend = .dsh
+        profile.host = "server"
+        profile.directory = "/project"
+        profile.dshPath = "/opt/node/bin/dsh"
+        try store.saveProfile(profile)
+        transport.handler = { message in
+            guard let method = message["method"].string else { return }
+            expectEqual(message["jsonrpc"], .string("2.0"))
+            switch method {
+            case "initialize":
+                expectEqual(message["params"]["protocolVersion"], .number(1))
+                expectEqual(message["params"]["clientCapabilities"]["terminal"], .bool(false))
+                transport.reply(message, .object(["protocolVersion": .number(1), "agentCapabilities": .object([
+                    "sessionCapabilities": capabilities ? .object(["list": .object([:]), "resume": .object([:]), "close": .object([:])]) : .object([:])
+                ])]))
+            case "session/list": transport.reply(message, .object(["sessions": .array([])]))
+            case "session/new": transport.reply(message, .object(["sessionId": .string("session-1"), "configOptions": .array([])]))
+            case "session/close", "session/resume": transport.reply(message)
+            default: break
+            }
+        }
+        return (store, transport, root)
+    }
+    private func drain() async { for _ in 0..<8 { await Task.yield() } }
+
+    func testLegacyProfileAndDSHSSHIsolation() throws {
+        var profile = ServerProfile()
+        profile.host = "server"
+        profile.directory = "/project"
+        profile.lastThreadID = "codex-thread"
+        var json = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(profile))
+        if case .object(var values) = json {
+            for key in ["backend", "dshPath", "dshProfile", "lastDshSessionID"] { values.removeValue(forKey: key) }
+            json = .object(values)
+        }
+        let migrated = try JSONDecoder().decode(ServerProfile.self, from: JSONEncoder().encode(json))
+        expectEqual(migrated.backend, .codex)
+        expectEqual(migrated.lastThreadID, "codex-thread")
+        profile.backend = .dsh
+        profile.dshPath = "/opt/My Node/dsh"
+        profile.lastDshSessionID = "dsh-session"
+        expectEqual(profile.recentSessionID, "dsh-session")
+        let command = try requireValue(profile.sshArguments().last)
+        expectTrue(command.contains("exec '/opt/My Node/dsh' --profile 'acp'"))
+        expectTrue(command.contains("export PATH='/opt/My Node'"))
+        expectFalse(command.contains("app-server"))
+        profile.dshProfile = "acp; touch /tmp/injected"
+        expectThrows(try profile.sshArguments())
+    }
+    func testACPEnvelopeOnEveryMessageType() async throws {
+        let transport = FakeTransport()
+        let rpc = RPCClient(transport: transport, jsonRPC2: true)
+        transport.handler = { message in if message["method"].string == "initialize" { transport.reply(message) } }
+        try rpc.start()
+        _ = try await rpc.request("initialize")
+        try rpc.notify("session/cancel")
+        try rpc.respond(id: .number(0), result: .object([:]))
+        try rpc.reject(id: .string("bad"), message: "unsupported")
+        expectTrue(transport.sent.allSatisfy { $0["jsonrpc"] == .string("2.0") })
+        expectEqual(transport.sent[2]["id"], .number(0))
+        rpc.close()
+    }
+    func testLongPromptCanStopAndDoesNotBlockApproval() async throws {
+        let (store, transport, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.connect()
+        expectFalse(transport.sent.contains { $0["method"].string == "initialized" })
+        let old = transport.handler
+        var pending: JSON?
+        transport.handler = { message in
+            switch message["method"].string {
+            case "session/prompt": pending = message
+            case "session/cancel":
+                expectEqual(message["id"], .null)
+                if let pending { transport.reply(pending, .object(["stopReason": .string("cancelled")])) }
+            default: old?(message)
+            }
+        }
+        expectTrue(await store.send("hello"))
+        await drain()
+        expectTrue(store.running)
+        expectFalse(store.busy)
+        transport.emit(.object(["id": .number(0), "method": .string("session/request_permission"), "params": .object([
+            "sessionId": .string("session-1"), "toolCall": .object(["toolCallId": .string("tool")]), "options": .array([
+                .object(["optionId": .string("one"), "kind": .string("allow_once")]),
+                .object(["optionId": .string("no"), "kind": .string("reject_once")])
+            ])
+        ])]))
+        let prompt = try requireValue(store.prompts.first)
+        store.answer(prompt, accept: true)
+        expectEqual(transport.sent.last?["id"], .number(0))
+        expectEqual(transport.sent.last?["result"]["outcome"]["optionId"], .string("one"))
+        await store.stop()
+        await drain()
+        expectFalse(store.running)
+        expectFalse(store.stopping)
+        expectEqual(store.status, "已停止")
+    }
+    func testChunksPartialToolsAndCompletion() async throws {
+        let (store, transport, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.connect()
+        let old = transport.handler
+        transport.handler = { message in
+            guard message["method"].string == "session/prompt" else { old?(message); return }
+            @MainActor func update(_ body: JSON, session: String = "session-1") {
+                transport.emit(.object(["method": .string("session/update"), "params": .object(["sessionId": .string(session), "update": body])]))
+            }
+            update(.object(["sessionUpdate": .string("agent_message_chunk"), "messageId": .string("a"), "content": .object(["type": .string("text"), "text": .string("第一块")])]))
+            update(.object(["sessionUpdate": .string("agent_message_chunk"), "messageId": .string("a"), "content": .object(["type": .string("text"), "text": .string("第二块")])]))
+            update(.object(["sessionUpdate": .string("agent_message_chunk"), "messageId": .string("wrong"), "content": .object(["text": .string("wrong")])]), session: "other")
+            update(.object(["sessionUpdate": .string("tool_call"), "toolCallId": .string("tool"), "title": .string("bash"), "rawInput": .object(["command": .string("pwd"), "sandbox_permissions": .string("danger-full-access")]), "status": .string("in_progress")]))
+            update(.object(["sessionUpdate": .string("tool_call_update"), "toolCallId": .string("tool"), "status": .string("completed"), "content": .array([.object(["type": .string("content"), "content": .object(["type": .string("text"), "text": .string("/project")])])])]))
+            transport.reply(message, .object(["stopReason": .string("end_turn")]))
+        }
+        expectTrue(await store.send("test"))
+        await drain()
+        expectEqual(store.timeline.entries.first { $0.id == "a" }?.text, "第一块第二块")
+        expectFalse(store.timeline.entries.contains { $0.id == "wrong" })
+        let tool = try requireValue(store.timeline.entries.first { $0.id == "tool" })
+        expectEqual(tool.title, "bash")
+        expectTrue(tool.text.contains("danger-full-access"))
+        expectTrue(tool.text.contains("/project"))
+        expectEqual(tool.status, "completed")
+        expectFalse(store.running)
+        expectEqual(store.status, "本轮结束")
+    }
+    func testCloseResumeAndHistoryBoundary() async throws {
+        let (store, transport, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.connect()
+        await store.newThread()
+        await store.openThread("session-2")
+        let methods = transport.sent.compactMap { $0["method"].string }
+        expectTrue(methods.firstIndex(of: "session/close")! < methods.firstIndex(of: "session/resume")!)
+        expectFalse(methods.contains("session/load"))
+        expectEqual(store.threadID, "session-2")
+        expectTrue(store.historyNotice?.contains("不回放") == true)
+        expectTrue(await store.disconnectGracefully())
+        expectTrue(transport.closed)
+    }
+    func testCapabilitiesAndStaleApproval() async throws {
+        let (store, transport, root) = try fixture(capabilities: false)
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.connect()
+        expectTrue(store.connected)
+        expectFalse(store.canListSessions)
+        expectFalse(store.canResumeSessions)
+        expectFalse(transport.sent.contains { $0["method"].string == "session/list" })
+        expectTrue(await store.disconnectGracefully())
+        let first = ServerPrompt(requestID: .number(0), method: "session/request_permission", params: .object([:]))
+        let second = ServerPrompt(requestID: .number(0), method: "session/request_permission", params: .object([:]))
+        expectFalse(first.id == second.id)
+        expectFalse(first.canAccept)
+    }
+    func testStaleApprovalCannotAuthorizeNewRequestWithSameWireID() async throws {
+        let (store, transport, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.connect()
+        let old = transport.handler
+        var pending: JSON?
+        transport.handler = { message in
+            if message["method"].string == "session/prompt" { pending = message } else { old?(message) }
+        }
+        func permission() -> JSON {
+            .object(["id": .number(0), "method": .string("session/request_permission"), "params": .object([
+                "sessionId": .string("session-1"), "options": .array([.object(["kind": .string("allow_once"), "optionId": .string("allow")])])
+            ])])
+        }
+        expectTrue(await store.send("first"))
+        await drain()
+        transport.emit(permission())
+        let first = try requireValue(store.prompts.first)
+        store.answer(first, accept: false)
+        transport.reply(try requireValue(pending), .object(["stopReason": .string("end_turn")]))
+        await drain()
+        expectTrue(await store.send("second"))
+        await drain()
+        transport.emit(permission())
+        let count = transport.sent.count
+        store.answer(first, accept: true)
+        expectEqual(transport.sent.count, count)
+        expectEqual(store.prompts.count, 1)
+    }
+    func testPromptRemainsPendingPastControlTimeout() async throws {
+        let transport = FakeTransport()
+        let rpc = RPCClient(transport: transport, jsonRPC2: true)
+        let dsh = DshACPClient(rpc: rpc)
+        var pending: JSON?
+        transport.handler = { message in pending = message }
+        try rpc.start()
+        let task = Task { try await dsh.prompt(sessionID: "session", text: "long") }
+        try await Task.sleep(for: .seconds(31))
+        expectFalse(transport.closed)
+        transport.reply(try requireValue(pending), .object(["stopReason": .string("end_turn")]))
+        expectEqual(try await task.value, "end_turn")
+        rpc.close()
+    }
+
+    func testDisconnectReleasesLongRequestAndIgnoresLateResponse() async throws {
+        let (store, transport, root) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        await store.connect()
+        expectTrue(await store.send("pending"))
+        await drain()
+        let request = try requireValue(transport.sent.last { $0["method"].string == "session/prompt" })
+        store.disconnect()
+        transport.reply(request, .object(["stopReason": .string("end_turn")]))
+        await drain()
+        expectFalse(store.running)
+        expectFalse(store.connected)
+        expectEqual(store.status, "未连接")
+    }
+}
+
+@MainActor
 private enum Checks {
     static var failures: [String] = []
     static func record(_ message: String, file: String, line: Int) {
@@ -410,10 +632,30 @@ private func fail(_ text: String, file: String = #fileID, line: Int = #line) {
 @MainActor
 struct CoreChecks {
     static func main() async {
+        if CommandLine.arguments.contains("--live-dsh") {
+            await liveDSH()
+            return
+        }
+        if CommandLine.arguments.contains("--long-prompt") {
+            do { try await DshTests().testPromptRemainsPendingPastControlTimeout() }
+            catch { fail(error.localizedDescription) }
+            print("Long prompt check: \(Checks.failures.count) failures")
+            if !Checks.failures.isEmpty { exit(1) }
+            return
+        }
         let framing = FramingTests()
         let rpc = RPCClientTests()
         let sessions = SessionStoreTests()
+        let dsh = DshTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("Legacy profile migration and DSH launch", { try dsh.testLegacyProfileAndDSHSSHIsolation() }),
+            ("ACP JSON-RPC envelopes", { try await dsh.testACPEnvelopeOnEveryMessageType() }),
+            ("ACP prompt cancellation and numeric approvals", { try await dsh.testLongPromptCanStopAndDoesNotBlockApproval() }),
+            ("ACP message blocks and partial tools", { try await dsh.testChunksPartialToolsAndCompletion() }),
+            ("ACP close and history recovery boundary", { try await dsh.testCloseResumeAndHistoryBoundary() }),
+            ("ACP capabilities and approval identities", { try await dsh.testCapabilitiesAndStaleApproval() }),
+            ("Approval cannot cross reused wire IDs", { try await dsh.testStaleApprovalCannotAuthorizeNewRequestWithSameWireID() }),
+            ("ACP disconnect and late completion", { try await dsh.testDisconnectReleasesLongRequestAndIgnoresLateResponse() }),
             ("UTF-8 framing", { try framing.testUTF8FragmentationAndMultipleLines() }),
             ("Malformed and oversized frames", { framing.testInvalidAndOversizedInput() }),
             ("SSH argument boundaries", { try framing.testSSHArgumentBoundariesAndShellQuoting() }),
@@ -443,4 +685,47 @@ struct CoreChecks {
         print("\(tests.count) checks, \(Checks.failures.count) failures")
         if !Checks.failures.isEmpty { exit(1) }
     }
+    private static func liveDSH() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("servers.json")))
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        do {
+            let env = ProcessInfo.processInfo.environment
+            guard let host = env["REMOTE_AGENT_DSH_HOST"], !host.isEmpty,
+                  let path = env["REMOTE_AGENT_DSH_PATH"], !path.isEmpty,
+                  let cwd = env["REMOTE_AGENT_DSH_CWD"], !cwd.isEmpty else {
+                throw ClientError("请设置 DSH_HOST、DSH_PATH 和 DSH_CWD。")
+            }
+            var profile = ServerProfile()
+            profile.backend = .dsh
+            profile.host = host
+            profile.dshPath = path
+            profile.directory = cwd
+            try store.saveProfile(profile)
+            await store.connect()
+            guard store.connected else { throw ClientError(store.errorMessage ?? "连接失败") }
+            print("PASS: remote ACP initialized and sessions listed")
+            guard await store.send("只回复 REMOTE_AGENT_ACP_OK，不要调用任何工具。") else { throw ClientError(store.errorMessage ?? "提交失败") }
+            let deadline = Date().addingTimeInterval(90)
+            while store.running && Date() < deadline && store.prompts.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+            if store.running || !store.prompts.isEmpty {
+                await store.stop()
+                throw ClientError("模型回复未完成，或请求了不应自动批准的权限。")
+            }
+            guard store.errorMessage == nil else { throw ClientError(store.errorMessage!) }
+            guard store.timeline.entries.contains(where: { $0.kind == "agentMessage" && $0.text.contains("REMOTE_AGENT_ACP_OK") }) else {
+                throw ClientError("未收到预期的模型文本。")
+            }
+            guard !store.timeline.entries.contains(where: { !$0.isMessage }) else { throw ClientError("测试要求不执行工具，但收到工具记录。") }
+            print("PASS: real SessionStore sent prompt, received model reply and settled")
+            guard await store.disconnectGracefully() else { throw ClientError(store.errorMessage ?? "关闭失败") }
+            print("PASS: remote session closed before SSH teardown; no permission automatically accepted")
+        } catch {
+            print("FAIL: " + error.localizedDescription)
+            await store.disconnectGracefully(force: true)
+            try? FileManager.default.removeItem(at: root)
+            exit(1)
+        }
+    }
+
 }

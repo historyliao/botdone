@@ -58,7 +58,7 @@ public struct JSONLines {
             guard line.count <= Self.maximumLineBytes else { throw ClientError("协议消息超过 16 MB。") }
             if !line.allSatisfy({ $0 == 13 || $0 == 32 || $0 == 9 }) {
                 do { messages.append(try JSONDecoder().decode(JSON.self, from: Data(line))) }
-                catch { throw ClientError("远端 stdout 包含非协议数据，请检查 shell 启动脚本或 Codex 版本。") }
+                catch { throw ClientError("远端 stdout 包含非协议数据，请检查 shell 启动脚本或 Agent 版本。") }
             }
             buffer.removeSubrange(...end)
         }

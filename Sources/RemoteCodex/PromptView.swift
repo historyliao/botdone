@@ -4,6 +4,7 @@ import RemoteCodexCore
 struct PromptView: View {
     let prompt: ServerPrompt
     let entries: [TimelineEntry]
+    var stop: (() -> Void)? = nil
     let answer: (Bool, [String: String]) -> Void
     @State private var answers: [String: String] = [:]
 
@@ -37,7 +38,12 @@ struct PromptView: View {
                         }
                         if let cwd = prompt.params["cwd"].string { Text("目录：\(cwd)").foregroundStyle(.secondary) }
                         if let root = prompt.params["grantRoot"].string { Text("申请写入范围：\(root)") }
-                        if let item = entries.first(where: { $0.id == prompt.params["itemId"].string }) {
+                        if let item = entries.first(where: { $0.id == prompt.itemID }) {
+                            if item.text.contains("danger-full-access") {
+                                Label("申请绕过沙箱执行，请核对以下工具参数。", systemImage: "exclamationmark.shield")
+                                    .font(.callout).foregroundStyle(.orange)
+                            }
+                            Text(item.title).font(.headline)
                             Text(item.text).font(.system(.caption, design: .monospaced))
                         }
                         DisclosureGroup("查看完整请求") {
@@ -48,6 +54,7 @@ struct PromptView: View {
             }
             .frame(maxHeight: 430)
             HStack {
+                if let stop { Button("停止任务", action: stop) }
                 Spacer()
                 Button(prompt.isQuestion ? "跳过" : "拒绝") { answer(false, [:]) }
                 Button(prompt.isQuestion ? "提交回答" : "本次允许") { answer(true, answers) }

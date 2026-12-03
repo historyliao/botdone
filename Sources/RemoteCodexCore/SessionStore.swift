@@ -8,6 +8,8 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var connected = false
     @Published public private(set) var busy = false
     @Published public private(set) var running = false
+    @Published public private(set) var stopping = false
+    @Published public private(set) var historyNotice: String?
     @Published public private(set) var status = "未连接"
     @Published public var errorMessage: String?
     @Published public private(set) var diagnostics = ""
@@ -23,10 +25,16 @@ public final class SessionStore: ObservableObject {
     private var historyEvents: [(String, JSON)] = []
     private var generation = UUID()
     private var rpc: RPCClient?
+    private var dsh: DshACPClient?
+    private var dshPrompt: Task<Void, Never>?
+    private var sessionViews: [String: Timeline] = [:]
     private let storage: ProfileStorage
     private let makeTransport: (ServerProfile) throws -> any Transport
     public var selectedProfile: ServerProfile? { profiles.first { $0.id == selectedID } }
     public var locked: Bool { busy || running }
+    public var backend: AgentKind { selectedProfile?.backend ?? .codex }
+    public var canListSessions: Bool { backend == .codex || dsh?.canList == true }
+    public var canResumeSessions: Bool { backend == .codex || dsh?.canResume == true }
 
     public init(storage: ProfileStorage = ProfileStorage(), makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
@@ -41,7 +49,8 @@ public final class SessionStore: ObservableObject {
         var updated = profiles
         var profile = profile
         if let i = updated.firstIndex(where: { $0.id == profile.id }) {
-            if updated[i].host != profile.host || updated[i].user != profile.user || updated[i].port != profile.port || updated[i].directory != profile.directory || updated[i].codexPath != profile.codexPath {
+            if updated[i].host != profile.host || updated[i].user != profile.user || updated[i].port != profile.port || updated[i].directory != profile.directory || updated[i].codexPath != profile.codexPath || updated[i].backend != profile.backend || updated[i].dshPath != profile.dshPath || updated[i].dshProfile != profile.dshProfile || updated[i].identityFile != profile.identityFile {
+                profile.lastDshSessionID = nil
                 profile.lastThreadID = nil
             }
             updated[i] = profile
@@ -69,6 +78,7 @@ public final class SessionStore: ObservableObject {
         nextCursor = nil
         model = ""
         timeline.clear()
+        historyNotice = nil
     }
 
     public func connect() async {
@@ -85,7 +95,8 @@ public final class SessionStore: ObservableObject {
         defer { if generation == token { busy = false } }
         do {
             try profile.validate()
-            let client = RPCClient(transport: try makeTransport(profile))
+            let client = RPCClient(transport: try makeTransport(profile), jsonRPC2: profile.backend == .dsh)
+            if profile.backend == .dsh { dsh = DshACPClient(rpc: client) }
             rpc = client
             client.onNotification = { [weak self] method, params in
                 guard self?.generation == token else { return }
@@ -107,16 +118,22 @@ public final class SessionStore: ObservableObject {
                 self.errorMessage = detail.isEmpty ? message : message + "\n" + String(detail.suffix(2000))
             }
             try client.start()
-            let initialized = try await client.request("initialize", .object([
-                "clientInfo": .object(["name": .string("remote_codex_macos"), "title": .string("Remote Codex"), "version": .string("0.1.0")])
-            ]))
-            try check(token)
-            try client.notify("initialized")
-            if let agent = initialized["userAgent"].string { diagnostics += "后端：" + agent + "\n" }
+            if let dsh {
+                let agent = try await dsh.initialize()
+                try check(token)
+                diagnostics += "后端：" + agent + "\n"
+            } else {
+                let initialized = try await client.request("initialize", .object([
+                    "clientInfo": .object(["name": .string("remote_agent_macos"), "title": .string("remote-agent"), "version": .string("0.2.0")])
+                ]))
+                try check(token)
+                try client.notify("initialized")
+                if let agent = initialized["userAgent"].string { diagnostics += "后端：" + agent + "\n" }
+            }
             connected = true
             status = "已连接"
             try await fetchThreads(client, token: token, append: false)
-            if let saved = profile.lastThreadID {
+            if let saved = profile.recentSessionID, canResumeSessions {
                 do { try await resume(saved, client: client, token: token) }
                 catch {
                     try check(token)
@@ -135,6 +152,12 @@ public final class SessionStore: ObservableObject {
         generation = UUID()
         rpc?.close()
         rpc = nil
+        dshPrompt?.cancel()
+        dshPrompt = nil
+        dsh = nil
+        sessionViews = [:]
+        historyNotice = nil
+        stopping = false
         connected = false
         busy = false
         running = false
@@ -151,6 +174,20 @@ public final class SessionStore: ObservableObject {
     private func fetchThreads(_ client: RPCClient, token: UUID, append: Bool) async throws {
         guard let profile = selectedProfile else { return }
         if append && nextCursor == nil { return }
+        if let dsh {
+            let page = try await dsh.list(cwd: profile.directory, cursor: append ? nextCursor : nil)
+            try check(token)
+            let incoming = page["sessions"].array.compactMap { item -> ThreadSummary? in
+                guard let id = item["sessionId"].string else { return nil }
+                return ThreadSummary(id: id, title: "会话 " + id.prefix(8) + (id.count > 12 ? "…" + id.suffix(4) : ""), directory: item["cwd"].string ?? profile.directory)
+            }
+            let current = threads.filter { $0.id == threadID }
+            let existing = append ? threads : current
+            let ids = Set(existing.map(\.id))
+            threads = existing + incoming.filter { !ids.contains($0.id) }
+            nextCursor = page["nextCursor"].string
+            return
+        }
         var params: [String: JSON] = ["limit": .number(50), "cwd": .string(profile.directory), "modelProviders": .array([]), "sortKey": .string("updated_at")]
         if append, let nextCursor { params["cursor"] = .string(nextCursor) }
         let response = try await client.request("thread/list", .object(params))
@@ -165,6 +202,15 @@ public final class SessionStore: ObservableObject {
 
     public func newThread() async {
         await operation { client, token in
+            if let dsh = self.dsh {
+                try await self.closeCurrentDSH(dsh, token: token)
+                let id = try await dsh.create(cwd: self.selectedProfile?.directory ?? "/")
+                try self.check(token)
+                self.installDSHSession(id, restored: false)
+                self.rememberThread()
+                try await self.fetchThreads(client, token: token, append: false)
+                return
+            }
             let result = try await client.request("thread/start", self.threadParameters())
             try self.check(token)
             try self.installThread(result)
@@ -177,6 +223,15 @@ public final class SessionStore: ObservableObject {
         await operation { client, token in try await self.resume(id, client: client, token: token) }
     }
     private func resume(_ id: String, client: RPCClient, token: UUID) async throws {
+        if let dsh {
+            if dsh.activeSessionID == id { return }
+            try await closeCurrentDSH(dsh, token: token)
+            try await dsh.resume(id: id, cwd: selectedProfile?.directory ?? "/")
+            try check(token)
+            installDSHSession(id, restored: true)
+            rememberThread()
+            return
+        }
         var parameters = threadParameters()
         if case .object(var fields) = parameters {
             fields["threadId"] = .string(id)
@@ -253,6 +308,7 @@ public final class SessionStore: ObservableObject {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         guard text.utf8.count <= 256 * 1024 else { errorMessage = "单条输入请控制在 256 KB 以内。"; return false }
+        if let dsh { return await sendDSH(text, client: dsh) }
         var accepted = false
         await operation { client, token in
             if self.threadID == nil {
@@ -288,7 +344,20 @@ public final class SessionStore: ObservableObject {
     }
 
     public func stop() async {
-        guard connected, running, let rpc, let threadID, let turnID, !busy else { return }
+        guard connected, running, !stopping else { return }
+        if let dsh, let threadID, let rpc {
+            do {
+                try dsh.cancel(sessionID: threadID)
+                for prompt in prompts {
+                    try rpc.respond(id: prompt.requestID, result: .object(["outcome": .object(["outcome": .string("cancelled")])]))
+                }
+                prompts = []
+                stopping = true
+                status = "正在停止…"
+            } catch { errorMessage = error.localizedDescription }
+            return
+        }
+        guard let rpc, let threadID, let turnID, !busy else { return }
         let token = generation
         busy = true
         status = "正在停止…"
@@ -312,12 +381,13 @@ public final class SessionStore: ObservableObject {
     }
     private func rememberThread() {
         guard let index = profiles.firstIndex(where: { $0.id == selectedID }) else { return }
-        profiles[index].lastThreadID = threadID
+        profiles[index].recentSessionID = threadID
         do { try storage.save(profiles) }
         catch { errorMessage = "最近会话保存失败：\(error.localizedDescription)" }
     }
 
     private func receive(_ method: String, _ params: JSON) {
+        if dsh != nil { receiveDSH(method, params); return }
         if hydratingHistory {
             historyEvents.append((method, params))
             return
@@ -367,6 +437,17 @@ public final class SessionStore: ObservableObject {
     private func serverRequest(id: JSON, method: String, params: JSON) {
         guard let rpc else { return }
         do {
+            if dsh != nil {
+                guard method == "session/request_permission", params["sessionId"].string == threadID, running, !stopping else {
+                    if method == "session/request_permission" {
+                        try rpc.respond(id: id, result: .object(["outcome": .object(["outcome": .string("cancelled")])]))
+                    } else { try rpc.reject(id: id, message: "Unsupported client request: " + method) }
+                    return
+                }
+                if !prompts.contains(where: { $0.requestID == id }) { prompts.append(ServerPrompt(requestID: id, method: method, params: params)) }
+                status = "等待确认"
+                return
+            }
             guard params["threadId"].string == threadID, threadID != nil else {
                 try rpc.reject(id: id, message: "Request is not for the active thread")
                 return
@@ -393,7 +474,11 @@ public final class SessionStore: ObservableObject {
         guard let rpc, prompts.contains(where: { $0.id == prompt.id }) else { return }
         do {
             let result: JSON
-            if prompt.isQuestion {
+            if prompt.isACP {
+                let option = accept ? prompt.allowOptionID : prompt.rejectOptionID
+                if accept && option == nil { return }
+                result = .object(["outcome": option.map { .object(["outcome": .string("selected"), "optionId": .string($0)]) } ?? .object(["outcome": .string("cancelled")])])
+            } else if prompt.isQuestion {
                 var fields: [String: JSON] = [:]
                 for question in prompt.params["questions"].array {
                     guard let id = question["id"].string else { continue }
@@ -409,4 +494,118 @@ public final class SessionStore: ObservableObject {
             status = prompts.isEmpty ? "执行中" : "等待确认"
         } catch { errorMessage = error.localizedDescription }
     }
+
+    private func closeCurrentDSH(_ client: DshACPClient, token: UUID) async throws {
+        if let id = client.activeSessionID { sessionViews[id] = timeline }
+        try await client.closeSession()
+        try check(token)
+        threadID = nil
+        timeline.clear()
+        historyNotice = nil
+        model = ""
+    }
+    private func installDSHSession(_ id: String, restored: Bool) {
+        threadID = id
+        model = dsh?.model ?? "远端默认模型"
+        timeline = sessionViews[id] ?? Timeline()
+        running = false
+        stopping = false
+        prompts = []
+        historyNotice = restored ? "上下文已恢复。DSH 不回放历史消息；这里只显示本客户端已接收的记录。" : nil
+        if !threads.contains(where: { $0.id == id }) {
+            threads.insert(ThreadSummary(id: id, title: "会话 " + id.prefix(8) + (id.count > 12 ? "…" + id.suffix(4) : ""), directory: selectedProfile?.directory ?? ""), at: 0)
+        }
+        status = "已连接"
+    }
+    private func sendDSH(_ text: String, client: DshACPClient) async -> Bool {
+        let token = generation
+        busy = true
+        errorMessage = nil
+        do {
+            if threadID == nil {
+                let id = try await client.create(cwd: selectedProfile?.directory ?? "/")
+                try check(token)
+                installDSHSession(id, restored: false)
+                rememberThread()
+            }
+            guard let id = threadID else { throw ClientError("DSH 会话尚未建立。") }
+            running = true
+            busy = false
+            stopping = false
+            status = "执行中"
+            let localID = "local-" + UUID().uuidString
+            timeline.upsert(.object(["id": .string(localID), "type": .string("userMessage"), "content": .array([.object(["type": .string("text"), "text": .string(text)])])]))
+            if let index = threads.firstIndex(where: { $0.id == id }), threads[index].title.hasPrefix("会话 ") {
+                threads[index] = ThreadSummary(id: id, title: String(text.prefix(40)), directory: selectedProfile?.directory ?? "")
+            }
+            dshPrompt = Task { [weak self] in
+                do {
+                    let reason = try await client.prompt(sessionID: id, text: text)
+                    guard let self, self.generation == token else { return }
+                    self.status = reason == "cancelled" ? "已停止" : (reason == "end_turn" ? "本轮结束" : "本轮结束 · " + reason)
+                    self.finishDSH()
+                } catch {
+                    guard let self, self.generation == token else { return }
+                    self.errorMessage = error.localizedDescription
+                    self.status = "任务失败"
+                    self.finishDSH()
+                }
+            }
+            return true
+        } catch {
+            if generation == token { busy = false; errorMessage = error.localizedDescription }
+            return false
+        }
+    }
+    private func finishDSH() {
+        running = false
+        stopping = false
+        prompts = []
+        dshPrompt = nil
+    }
+    private func receiveDSH(_ method: String, _ params: JSON) {
+        guard method == "session/update", params["sessionId"].string == threadID else { return }
+        let update = params["update"]
+        switch update["sessionUpdate"].string {
+        case "agent_message_chunk":
+            if let text = update["content"]["text"].string {
+                let id = update["messageId"].string ?? "dsh-message-" + (threadID ?? "") + "-" + String(timeline.entries.filter { $0.kind == "userMessage" }.count)
+                timeline.delta(id: id, kind: "agentMessage", text: text, title: "DeepSeek Harness")
+            }
+        case "tool_call", "tool_call_update": timeline.applyACPTool(update)
+        case "config_option_update":
+            dsh?.updateConfiguration(update["configOptions"].array)
+            model = dsh?.model ?? model
+        case "agent_thought_chunk", "usage_update": break
+        default:
+            diagnostics = String((diagnostics + "\n未展示的 ACP 更新：" + (update["sessionUpdate"].string ?? "unknown")).suffix(32768))
+        }
+    }
+    @discardableResult
+    public func disconnectGracefully(force: Bool = false) async -> Bool {
+        guard !busy || force else { return false }
+        let token = generation
+        if dsh != nil {
+            if running {
+                await stop()
+                let deadline = Date().addingTimeInterval(10)
+                while running && generation == token && Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+                guard generation == token else { return false }
+                if running && !force { errorMessage = "任务取消尚未确认，请稍后重试断开。"; return false }
+            }
+            if let dsh, dsh.canClose {
+                busy = true
+                status = "正在关闭会话…"
+                do { try await dsh.closeSession() }
+                catch {
+                    guard generation == token else { return false }
+                    if !force { busy = false; errorMessage = error.localizedDescription; return false }
+                }
+                guard generation == token else { return false }
+            }
+        }
+        disconnect()
+        return true
+    }
+
 }

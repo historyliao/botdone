@@ -1,8 +1,8 @@
 # DeepSeek Harness 远程 ACP 接入设计
 
-状态：设计阶段，尚未实现。本方案在现有 macOS 客户端中增加 DeepSeek Harness 后端，通过 SSH 连接远端 `dsh --profile acp`，复用远端 Harness 的模型配置、文件操作和工具执行能力。
+状态：已实现第一版 DSH 接入。本文保留原始协议设计，实际落地范围见下段。本方案在现有 macOS 客户端中增加 DeepSeek Harness 后端，通过 SSH 连接远端 `dsh --profile acp`，复用远端 Harness 的模型配置、文件操作和工具执行能力。
 
-本轮仅新增设计文档和 README 入口，不修改 Swift 源码、构建脚本或运行中的客户端。
+remote-agent 已实现连接类型选择、独立 DshACPClient、ACP 长请求、通用工具、单次审批、停止、列表/恢复及优雅关闭。为缩小 Codex 回归范围，当前保留 SessionStore 中原有 Codex 流程，尚未抽取下文拟议的通用 AgentBackend 接口。配置实际字段为 backend、dshPath、dshProfile、lastDshSessionID；模型配置选项目前只用于显示当前模型和接收更新，尚未提供模型切换控件。后文拟实现内容中未在此列出的扩展不代表已交付。
 
 终端操作步骤见 [DSH ACP 手动测试指南](deepseek-harness-acp-manual-verification.md)，可在客户端接入实现前独立验证。
 
@@ -241,7 +241,7 @@ DSH 列表按源码中的创建时间及 ID 排序，只返回持久化且可恢
 
 ## 源码引用
 
-以下为已阅读的官方源码，引用范围仅支持各自说明的结论：
+以下为已阅读的官方源码，引用范围仅支持各自说明的结论；C1–C6 固定在改造前客户端基线，用于说明原有 caller 与副作用。当前实现见仓库中的 DshACPClient.swift 和 SessionStore.swift。
 
 [D1]: https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/packages/acp/acp/README.md#protocol-contract
 [D2]: https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/packages/acp/acp/README.md#known-limitations-and-deferred-work
@@ -261,11 +261,11 @@ DSH 列表按源码中的创建时间及 ID 排序，只返回持久化且可恢
 [D16]: https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/packages/acp/acp/src/index.ts#L374-L436
 [A1]: https://github.com/agentclientprotocol/typescript-sdk/blob/e6463f444093ed7c5f1cc937c3f32afb5853e906/src/jsonrpc.ts#L1099-L1152
 [A2]: https://github.com/agentclientprotocol/typescript-sdk/blob/e6463f444093ed7c5f1cc937c3f32afb5853e906/src/stream.ts#L31-L60
-[C1]: ../Sources/RemoteCodexCore/Transport.swift#L15-L120
-[C2]: ../Sources/RemoteCodexCore/ServerProfile.swift#L3-L70
-[C3]: ../Sources/RemoteCodexCore/RPCClient.swift#L29-L94
-[C4]: ../Sources/RemoteCodexCore/SessionStore.swift#L148-L411
-[C5]: ../Sources/RemoteCodex/ContentView.swift#L217-L250
-[C6]: ../Sources/RemoteCodexCore/Timeline.swift#L17-L95
+[C1]: https://github.com/historyliao/remote-codex/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/Transport.swift#L15-L120
+[C2]: https://github.com/historyliao/remote-codex/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/ServerProfile.swift#L3-L70
+[C3]: https://github.com/historyliao/remote-codex/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/RPCClient.swift#L29-L94
+[C4]: https://github.com/historyliao/remote-codex/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/SessionStore.swift#L148-L411
+[C5]: https://github.com/historyliao/remote-codex/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodex/ContentView.swift#L217-L250
+[C6]: https://github.com/historyliao/remote-codex/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/Timeline.swift#L17-L95
 
 CLI profile 自动初始化的依据另见 [CLI README](https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/apps/cli/README.md#entry-modes)。DSH 注册的完整方法及连接关闭行为见 [index.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/packages/acp/acp/src/index.ts#L374-L436)。

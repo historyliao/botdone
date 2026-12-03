@@ -10,14 +10,15 @@ public final class RPCClient {
     private var parser = JSONLines()
     private var sequence = 0
     private var closed = false
+    private let jsonRPC2: Bool
     private struct Pending {
         let continuation: CheckedContinuation<JSON, Error>
-        let timeout: Task<Void, Never>
+        let timeout: Task<Void, Never>?
         let method: String
     }
     private var pending: [String: Pending] = [:]
 
-    public init(transport: any Transport) { self.transport = transport }
+    public init(transport: any Transport, jsonRPC2: Bool = false) { self.transport = transport; self.jsonRPC2 = jsonRPC2 }
 
     public func start() throws {
         transport.onData = { [weak self] data in self?.receive(data) }
@@ -26,21 +27,21 @@ public final class RPCClient {
         try transport.start()
     }
 
-    public func request(_ method: String, _ params: JSON = .object([:]), timeout: Double = 30) async throws -> JSON {
+    public func request(_ method: String, _ params: JSON = .object([:]), timeout: Double? = 30) async throws -> JSON {
         guard !closed else { throw ClientError("连接已断开。") }
         sequence += 1
         let id = String(sequence)
         return try await withCheckedThrowingContinuation { continuation in
-            let timer = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+            let timer = timeout.map { seconds in Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 guard let self, let item = self.pending.removeValue(forKey: id) else { return }
                 item.continuation.resume(throwing: ClientError("\(method) 请求超时。执行结果可能尚未确定，请重新连接读取会话，勿重复发送任务。"))
                 self.disconnect("\(method) 请求超时，连接已关闭；可重新连接恢复历史。")
-            }
+            } }
             pending[id] = Pending(continuation: continuation, timeout: timer, method: method)
             do { try send(.object(["id": .string(id), "method": .string(method), "params": params])) }
             catch {
-                pending.removeValue(forKey: id)?.timeout.cancel()
+                pending.removeValue(forKey: id)?.timeout?.cancel()
                 continuation.resume(throwing: error)
                 disconnect(error.localizedDescription)
             }
@@ -58,6 +59,11 @@ public final class RPCClient {
     }
     private func send(_ message: JSON) throws {
         guard !closed else { throw ClientError("连接已断开。") }
+        var message = message
+        if jsonRPC2, case .object(var fields) = message {
+            fields["jsonrpc"] = .string("2.0")
+            message = .object(fields)
+        }
         var data = try JSONEncoder().encode(message)
         data.append(10)
         try transport.write(data)
@@ -72,7 +78,7 @@ public final class RPCClient {
                     else if let onServerRequest { onServerRequest(id, method, message["params"]) }
                     else { try reject(id: id, message: "Unsupported client request: \(method)") }
                 } else if let key = id.string, let item = pending.removeValue(forKey: key) {
-                    item.timeout.cancel()
+                    item.timeout?.cancel()
                     if !message["error"].isNull {
                         item.continuation.resume(throwing: ClientError("\(item.method)：\(message["error"]["message"].string ?? message["error"].pretty)"))
                     } else { item.continuation.resume(returning: message["result"]) }
@@ -88,7 +94,7 @@ public final class RPCClient {
         let items = pending.values
         pending.removeAll()
         for item in items {
-            item.timeout.cancel()
+            item.timeout?.cancel()
             item.continuation.resume(throwing: ClientError(message))
         }
         if notify { onDisconnect?(message) }
