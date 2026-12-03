@@ -52,6 +52,12 @@ make smoke
 
 本机验证环境为 arm64 macOS 26.0.1、Swift 6.2.3、codex-cli 0.173.0。已在一台 Linux 服务器验证 SSH 连接、app-server 初始化及历史列表读取。模型回复和服务器沙箱执行仍需使用目标工作流验证，尚未列为已通过项。
 
+## 终端手动验证
+
+可以不启动 macOS 客户端，在 Mac 终端通过 SSH 启动远端 app-server，手工验证握手、多轮对话、命令执行、审批、停止和会话恢复。完整步骤见 [终端手动验证指南](docs/manual-verification.md)。
+
+协议按一行一条 JSON 解析。粘贴时不要带代码框标记、空行或 JSON 中间的真实换行；指南提供了短初始化消息，并说明 `EOF while parsing a string` 等解析错误的处理方式。
+
 ## 数据与连接生命周期
 
 服务器配置和每个配置最近的会话 ID 存在 `~/Library/Application Support/RemoteCodex/servers.json`，不保存私钥内容、密码或模型凭据。对话历史保存在远端 Codex。
