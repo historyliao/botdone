@@ -7,6 +7,7 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var selectedID: UUID?
     @Published public private(set) var connected = false
     @Published public private(set) var busy = false
+    @Published public private(set) var switching = false
     @Published public private(set) var running = false
     @Published public private(set) var stopping = false
     @Published public private(set) var historyNotice: String?
@@ -31,7 +32,7 @@ public final class SessionStore: ObservableObject {
     private let storage: ProfileStorage
     private let makeTransport: (ServerProfile) throws -> any Transport
     public var selectedProfile: ServerProfile? { profiles.first { $0.id == selectedID } }
-    public var locked: Bool { busy || running }
+    public var locked: Bool { busy || running || switching }
     public var backend: AgentKind { selectedProfile?.backend ?? .codex }
     public var canListSessions: Bool { backend == .codex || dsh?.canList == true }
     public var canResumeSessions: Bool { backend == .codex || dsh?.canResume == true }
@@ -44,7 +45,7 @@ public final class SessionStore: ObservableObject {
     }
 
     public func saveProfile(_ profile: ServerProfile) throws {
-        guard !connected, !busy else { throw ClientError("请先断开连接再编辑服务器。") }
+        guard !connected, !busy, !switching else { throw ClientError("请先断开连接再编辑服务器。") }
         try profile.validate()
         var updated = profiles
         var profile = profile
@@ -61,7 +62,7 @@ public final class SessionStore: ObservableObject {
     }
 
     public func removeProfile() {
-        guard !connected, !busy, let selectedID else { return }
+        guard !connected, !busy, !switching, let selectedID else { return }
         do {
             let updated = profiles.filter { $0.id != selectedID }
             try storage.save(updated)
@@ -81,8 +82,27 @@ public final class SessionStore: ObservableObject {
         historyNotice = nil
     }
 
-    public func connect() async {
-        guard !locked, !connected, let profile = selectedProfile else { return }
+    public func switchConnection(to id: UUID) async {
+        guard !busy, !switching, profiles.contains(where: { $0.id == id }) else { return }
+        if selectedID == id && connected { return }
+        guard !running, prompts.isEmpty else {
+            errorMessage = "当前任务尚未结束，请先停止任务再切换连接。"
+            return
+        }
+        switching = true
+        defer { switching = false }
+        if connected {
+            guard await disconnectGracefully() else { return }
+        }
+        select(id)
+        guard selectedID == id else { return }
+        await connect(allowSwitching: true)
+    }
+
+    public func connect() async { await connect(allowSwitching: false) }
+
+    private func connect(allowSwitching: Bool) async {
+        guard !busy, !running, (!switching || allowSwitching), !connected, let profile = selectedProfile else { return }
         disconnect()
         threadID = nil
         model = ""
@@ -599,7 +619,7 @@ public final class SessionStore: ObservableObject {
                 do { try await dsh.closeSession() }
                 catch {
                     guard generation == token else { return false }
-                    if !force { busy = false; errorMessage = error.localizedDescription; return false }
+                    if !force { busy = false; status = "关闭失败"; errorMessage = error.localizedDescription; return false }
                 }
                 guard generation == token else { return false }
             }

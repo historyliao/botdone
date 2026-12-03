@@ -59,12 +59,12 @@ struct ContentView: View {
             }.padding(18)
             sectionHeading("AGENT 连接") {
                 Button { editing = ServerProfile() } label: { Image(systemName: "plus") }
-                    .disabled(store.connected || store.busy).help("创建连接")
+                    .disabled(store.connected || store.busy || store.switching).help("创建连接")
             }
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(store.profiles) { profile in
-                        Button { store.select(profile.id) } label: {
+                        Button { Task { await store.switchConnection(to: profile.id) } } label: {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: profile.backend.symbol).font(.system(size: 15))
                                     .foregroundStyle(profile.backend == .dsh ? Color.purple : .blue)
@@ -80,7 +80,8 @@ struct ContentView: View {
                             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(store.selectedID == profile.id ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10))
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(store.connected || store.busy)
+                        }.buttonStyle(.plain).disabled(store.busy || store.switching)
+                            .help(store.running ? "请先停止当前任务再切换连接" : "切换并连接此 Agent")
                     }
                     if store.profiles.isEmpty {
                         Button { editing = ServerProfile() } label: {
@@ -92,15 +93,15 @@ struct ContentView: View {
             if store.selectedProfile != nil {
                 HStack {
                     Button { editing = store.selectedProfile } label: { Image(systemName: "slider.horizontal.3") }.help("编辑连接")
-                        .disabled(store.connected || store.busy)
+                        .disabled(store.connected || store.busy || store.switching)
                     Button(role: .destructive) { store.removeProfile() } label: { Image(systemName: "trash") }.help("删除连接")
-                        .disabled(store.connected || store.busy)
+                        .disabled(store.connected || store.busy || store.switching)
                     Spacer()
                     if store.connected {
                         Button("断开") { Task { await store.disconnectGracefully() } }.disabled(store.locked)
                     } else {
                         Button("连接") { Task { await store.connect() } }.buttonStyle(.borderedProminent)
-                            .disabled(store.busy).keyboardShortcut("r", modifiers: [.command, .shift])
+                            .disabled(store.busy || store.switching).keyboardShortcut("r", modifiers: [.command, .shift])
                     }
                 }.buttonStyle(.borderless).controlSize(.small).padding(14)
             }

@@ -592,6 +592,117 @@ struct DshTests {
 }
 
 @MainActor
+private final class ConnectionProbes {
+    var transports: [FakeTransport] = []
+    var events: [String] = []
+    var failClose = false
+}
+
+@MainActor
+struct ConnectionSwitchTests {
+    private func fixture() throws -> (SessionStore, ConnectionProbes, UUID, UUID, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let probes = ConnectionProbes()
+        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("servers.json")), makeTransport: { profile in
+            let transport = FakeTransport()
+            probes.transports.append(transport)
+            transport.handler = { message in
+                guard let method = message["method"].string else { return }
+                probes.events.append(profile.backend.rawValue + ":" + method)
+                switch method {
+                case "initialize":
+                    transport.reply(message, profile.backend == .dsh ? .object([
+                        "protocolVersion": .number(1), "agentCapabilities": .object(["sessionCapabilities": .object([
+                            "list": .object([:]), "resume": .object([:]), "close": .object([:])
+                        ])])
+                    ]) : .object([:]))
+                case "session/list": transport.reply(message, .object(["sessions": .array([])]))
+                case "thread/list": transport.reply(message, .object(["data": .array([])]))
+                case "session/new": transport.reply(message, .object(["sessionId": .string("saved-dsh")]))
+                case "session/resume": transport.reply(message)
+                case "session/close":
+                    if probes.failClose {
+                        transport.emit(.object(["id": message["id"], "error": .object(["code": .number(-32603), "message": .string("close failed")])]))
+                    } else { transport.reply(message) }
+                default: break
+                }
+            }
+            return transport
+        })
+        var dsh = ServerProfile()
+        dsh.name = "DSH"
+        dsh.host = "server-a"
+        dsh.directory = "/project"
+        dsh.backend = .dsh
+        var codex = ServerProfile()
+        codex.name = "Codex"
+        codex.host = "server-b"
+        codex.directory = "/project"
+        try store.saveProfile(dsh)
+        try store.saveProfile(codex)
+        return (store, probes, dsh.id, codex.id, root)
+    }
+    func testIdleSwitchClosesOldBackendAndConnectsTarget() async throws {
+        let (store, probes, dsh, codex, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.switchConnection(to: dsh)
+        await store.newThread()
+        expectEqual(store.threadID, "saved-dsh")
+        await store.switchConnection(to: codex)
+        expectTrue(store.connected)
+        expectEqual(store.selectedID, codex)
+        expectTrue(probes.transports[0].closed)
+        expectEqual(probes.transports.count, 2)
+        let closeIndex = try requireValue(probes.events.firstIndex(of: "dsh:session/close"))
+        let connectIndex = try requireValue(probes.events.firstIndex(of: "codex:initialize"))
+        expectTrue(closeIndex < connectIndex)
+        await store.switchConnection(to: dsh)
+        expectTrue(probes.transports[1].closed)
+        expectTrue(store.connected)
+        expectEqual(store.threadID, "saved-dsh")
+        expectTrue(probes.events.contains("dsh:session/resume"))
+        expectFalse(store.switching)
+        let count = probes.transports.count
+        await store.switchConnection(to: dsh)
+        expectEqual(probes.transports.count, count)
+    }
+    func testRunningSwitchReportsReasonWithoutCancellingTask() async throws {
+        let (store, probes, dsh, codex, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.switchConnection(to: dsh)
+        expectTrue(await store.send("pending"))
+        for _ in 0..<8 { await Task.yield() }
+        await store.switchConnection(to: codex)
+        expectEqual(store.selectedID, dsh)
+        expectTrue(store.running)
+        expectTrue(store.connected)
+        expectEqual(probes.transports.count, 1)
+        expectTrue(store.errorMessage?.contains("先停止") == true)
+        expectFalse(probes.events.contains("dsh:session/cancel"))
+        expectFalse(probes.events.contains("dsh:session/close"))
+    }
+    func testFailedCloseKeepsOriginalConnectionAndAllowsRetry() async throws {
+        let (store, probes, dsh, codex, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.switchConnection(to: dsh)
+        await store.newThread()
+        probes.failClose = true
+        await store.switchConnection(to: codex)
+        expectEqual(store.selectedID, dsh)
+        expectTrue(store.connected)
+        expectEqual(store.threadID, "saved-dsh")
+        expectFalse(probes.transports[0].closed)
+        expectEqual(probes.transports.count, 1)
+        expectFalse(store.switching)
+        expectTrue(store.errorMessage?.contains("close failed") == true)
+        probes.failClose = false
+        await store.switchConnection(to: codex)
+        expectEqual(store.selectedID, codex)
+        expectTrue(store.connected)
+    }
+}
+
+@MainActor
 private enum Checks {
     static var failures: [String] = []
     static func record(_ message: String, file: String, line: Int) {
@@ -647,7 +758,11 @@ struct CoreChecks {
         let rpc = RPCClientTests()
         let sessions = SessionStoreTests()
         let dsh = DshTests()
+        let switching = ConnectionSwitchTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("Idle connection switch closes and reconnects", { try await switching.testIdleSwitchClosesOldBackendAndConnectsTarget() }),
+            ("Running connection switch has explicit feedback", { try await switching.testRunningSwitchReportsReasonWithoutCancellingTask() }),
+            ("Failed connection close preserves original session", { try await switching.testFailedCloseKeepsOriginalConnectionAndAllowsRetry() }),
             ("Legacy profile migration and DSH launch", { try dsh.testLegacyProfileAndDSHSSHIsolation() }),
             ("ACP JSON-RPC envelopes", { try await dsh.testACPEnvelopeOnEveryMessageType() }),
             ("ACP prompt cancellation and numeric approvals", { try await dsh.testLongPromptCanStopAndDoesNotBlockApproval() }),
