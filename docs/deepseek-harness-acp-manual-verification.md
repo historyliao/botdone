@@ -20,33 +20,33 @@ Mac 终端：输入一行 JSON
 
 确认远端已安装 DSH，并且 ACP profile 已配置可用的模型服务及凭据。能启动 Web/Desktop profile 不代表 ACP profile 的模型配置也已可用。
 
-先在 Mac 终端执行 `ssh my-dev` 登录远端、核对主机指纹，查出远端 `dsh` 的实际可执行路径，然后退出普通 SSH 登录。`my-dev` 是 SSH 别名，可替换为自己的别名或地址；用户名和端口可以配置在 `~/.ssh/config` 中。
+先在 Mac 终端执行 `ssh anvildev` 登录远端、核对主机指纹，然后退出普通 SSH 登录。`anvildev` 沿用本次连接的 SSH 别名；用户名和端口由 `~/.ssh/config` 提供。其他机器需替换为自己的别名或地址。
 
-以下统一使用示例值：
+以下采用用户提供的 DSH 路径，并沿用此前连接的主机和项目目录；其他环境请统一替换：
 
-| 项目 | 示例，执行前替换 |
+| 项目 | 本次连接配置 |
 | --- | --- |
-| SSH 主机别名 | `my-dev` |
-| 远端 DSH 路径 | `/opt/node/bin/dsh` |
-| 远端 Node.js 所在目录 | `/opt/node/bin` |
-| 远端项目目录 | `/opt/project` |
+| SSH 主机别名 | `anvildev` |
+| 远端 DSH 路径 | `/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh` |
+| 远端 Node.js 所在目录 | `/data/lyy/.nvm/versions/node/v24.21.0/bin` |
+| 远端项目目录 | `/data/lyy/opensource` |
 
-路径都属于服务器，不要填写 Mac 上的路径。使用 nvm 时，DSH 可能位于 `/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh`，此时 PATH 前缀也改成对应的 `bin` 目录。
+路径都属于服务器。此处 DSH 由 nvm 环境安装，PATH 必须包含同目录的 Node.js，不能使用 Mac 上的 Node.js 路径。
 
 可先在 Mac 终端执行这一整行检查版本：
 
 ```sh
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes my-dev 'export PATH=/opt/node/bin:"$PATH" && /opt/node/bin/dsh --version'
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes anvildev 'export PATH=/data/lyy/.nvm/versions/node/v24.21.0/bin:"$PATH" && /data/lyy/.nvm/versions/node/v24.21.0/bin/dsh --version'
 ```
 
 此命令执行完会退出 SSH；它还没有启动 ACP。失败时先处理路径、Node.js 或认证问题。
 
 ## 2. 启动 ACP 后端
 
-替换路径后，在 Mac 终端执行下面这一整行：
+在 Mac 终端执行下面这一整行；连接其他环境时先替换上述配置：
 
 ```sh
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes my-dev 'export PATH=/opt/node/bin:"$PATH" && cd /opt/project && exec /opt/node/bin/dsh --profile acp'
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes anvildev 'export PATH=/data/lyy/.nvm/versions/node/v24.21.0/bin:"$PATH" && cd /data/lyy/opensource && exec /data/lyy/.nvm/versions/node/v24.21.0/bin/dsh --profile acp'
 ```
 
 - `-T` 是大写，禁用伪终端。省略时当前远端命令模式通常也不分配伪终端，显式指定用于固定协议传输行为。
@@ -80,7 +80,7 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes my-dev 'export PATH=/opt/no
 若支持 `sessionCapabilities.list`，替换 cwd 后发送：
 
 ```json
-{"jsonrpc":"2.0","id":"2","method":"session/list","params":{"cwd":"/opt/project"}}
+{"jsonrpc":"2.0","id":"2","method":"session/list","params":{"cwd":"/data/lyy/opensource"}}
 ```
 
 读取 `result.sessions`。没有会话时可以返回空数组；有下一页时，将返回的 `nextCursor` 原样放入下一次请求的 `params.cursor`，并换一个新的请求 ID。
@@ -92,7 +92,7 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes my-dev 'export PATH=/opt/no
 发送：
 
 ```json
-{"jsonrpc":"2.0","id":"3","method":"session/new","params":{"cwd":"/opt/project","mcpServers":[]}}
+{"jsonrpc":"2.0","id":"3","method":"session/new","params":{"cwd":"/data/lyy/opensource","mcpServers":[]}}
 ```
 
 等待成功响应，复制 `result.sessionId` 的完整值并保存到终端之外，后面统一用 `SESSION_ID` 表示。每次发送示例前都要替换该占位符；不要把请求 ID `"3"` 当成会话 ID。
@@ -214,7 +214,7 @@ DSH 发送的是已提交消息的内容块，**不是原始逐 token 输出**�
 如果支持 list，再发送：
 
 ```json
-{"jsonrpc":"2.0","id":"9","method":"session/list","params":{"cwd":"/opt/project"}}
+{"jsonrpc":"2.0","id":"9","method":"session/list","params":{"cwd":"/data/lyy/opensource"}}
 ```
 
 检查返回列表中是否有保存的 SESSION_ID；存在分页时继续遍历。先 close 再 list，是因为本版本的列表会排除当前活动会话。
@@ -224,7 +224,7 @@ DSH 发送的是已提交消息的内容块，**不是原始逐 token 输出**�
 第 11 节 close 成功后按 Ctrl+C 退出 SSH。重新执行第 2 节启动命令，重新完成第 3 节 initialize，再在支持 resume 时发送：
 
 ```json
-{"jsonrpc":"2.0","id":"10","method":"session/resume","params":{"sessionId":"SESSION_ID","cwd":"/opt/project","mcpServers":[]}}
+{"jsonrpc":"2.0","id":"10","method":"session/resume","params":{"sessionId":"SESSION_ID","cwd":"/data/lyy/opensource","mcpServers":[]}}
 ```
 
 cwd 必须对应原会话的 workspace。恢复成功后，返回配置选项，**不会回放旧的 session/update，也不会返回聊天全文**。不要发送不受本版本支持的 `session/load`。
