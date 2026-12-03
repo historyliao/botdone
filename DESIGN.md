@@ -8,7 +8,7 @@
 
 空闲时点击其他连接，执行旧会话优雅关闭 → 选择目标 → 自动连接。切换期间单独加锁，防止重复点击、发送或编辑交错；有活动任务/审批时明确提示先停止。旧连接关闭失败时不选择或启动新目标，保留原会话供处理和重试。
 
-新建 Bot → saveProfile → ProfileStorage 原子保存，只追加配置；在线、连接中或执行中不调用 select，不关闭 SSH、不取消任务、不改变审批及当前会话。离线空闲时选中新 Bot。新身份的最近会话 ID 始终清空，已有身份的编辑仍要求断开。编辑表单与审批共用一个 sheet，审批优先且保留表单草稿。
+新建 Bot → saveProfile → ProfileStorage 事务保存，只追加配置；在线、连接中或执行中不调用 select，不关闭 SSH、不取消任务、不改变审批及当前会话。离线空闲时选中新 Bot。新身份的最近会话 ID 始终清空，已有身份的编辑仍要求断开。编辑表单与审批共用一个 sheet，审批优先且保留表单草稿。
 
 ## 架构
 
@@ -36,6 +36,8 @@ ProcessTransport：/usr/bin/ssh 子进程、独立 stdout/stderr
 ServerProfile 增加 backend、dshPath、dshProfile 和 lastDshSessionID。旧配置缺少新字段时，显式解码为 Codex，保留 codexPath 和 lastThreadID。后端、SSH 身份、工作目录、profile 或可执行路径变化时清理最近会话引用，避免恢复到不同配置空间。
 
 可执行路径为绝对路径时，将其父目录加入远端 PATH，以支持 nvm 的 env node 启动脚本。主机、用户名、端口、profile 和路径均校验，远端命令参数使用 POSIX 单引号转义。
+
+存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 1` 标记完成初始化；建表、JSON 迁移及版本标记在同一事务内完成。后续全量配置保存也使用事务，失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。
 
 ## Codex 生命周期
 
@@ -65,7 +67,7 @@ DSH resume 只恢复上下文，不回放历史。客户端给出明确提示，
 
 ## 调用链核对
 
-- ProfileStorage.load → ServerProfile 解码 → SessionStore 初始化：旧 Codex 配置可读，新后端 ID 分开保存。
+- ProfileStorage.load → SQLite 初始化/旧 JSON 事务迁移 → SessionStore 初始化：保持旧 Bot 身份与顺序，新后端 ID 分开保存。
 - connect → SSH 启动 → RPCClient → 后端握手：ACP 所有消息增加 jsonrpc 字段，Codex 保持原信封。
 - send → DSH prompt 后台任务 → session/update / stopReason：不把整个执行期标为 busy，避免停止按钮失效。
 - serverRequest → PromptView → answer：按原请求 ID 回传；本地上下文不匹配的旧审批不发送。

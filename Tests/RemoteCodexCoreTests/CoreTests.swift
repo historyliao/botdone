@@ -196,11 +196,85 @@ struct RPCClientTests {
 }
 
 @MainActor
+struct ProfileStorageTests {
+    private func profile(_ backend: AgentKind) -> ServerProfile {
+        var profile = ServerProfile()
+        profile.name = "审查 'Bot' 🐱"
+        profile.host = "dev-server"
+        profile.user = "developer"
+        profile.port = "2222"
+        profile.identityFile = "/keys/my key"
+        profile.codexPath = "/tools/codex"
+        profile.directory = "/project/中文"
+        profile.backend = backend
+        profile.dshPath = "/tools/dsh"
+        profile.dshProfile = "custom"
+        profile.lastThreadID = "codex-context"
+        profile.lastDshSessionID = "dsh-context"
+        return profile
+    }
+    func testRoundTripOrderAndAtomicRollback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("bots.sqlite")
+        let storage = ProfileStorage(url: url)
+        let codex = profile(.codex)
+        var dsh = profile(.dsh)
+        dsh.lastThreadID = nil
+        try storage.save([dsh, codex])
+        expectEqual(try ProfileStorage(url: url).load(), [dsh, codex])
+        let header = try Data(contentsOf: url).prefix(16)
+        expectEqual(header, Data("SQLite format 3\0".utf8))
+        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+        expectEqual(permissions?.intValue, 0o600)
+        expectThrows(try storage.save([codex, codex]))
+        expectEqual(try storage.load(), [dsh, codex])
+        try storage.save([codex])
+        expectEqual(try storage.load(), [codex])
+    }
+    func testLegacyMigrationAndEmptyDatabaseDoesNotReimport() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let legacy = root.appendingPathComponent("servers.json")
+        let original = [profile(.codex), profile(.dsh)]
+        let data = try JSONEncoder().encode(original)
+        try data.write(to: legacy)
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        expectEqual(try storage.load(), original)
+        expectEqual(try Data(contentsOf: legacy), data)
+        try storage.save([])
+        expectEqual(try storage.load(), [])
+        try Data("invalid backup".utf8).write(to: legacy)
+        expectEqual(try storage.load(), [])
+    }
+    func testMalformedMigrationCanRetryWithoutPartialCommit() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let legacy = root.appendingPathComponent("servers.json")
+        try Data("invalid JSON".utf8).write(to: legacy)
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        expectThrows(try storage.load())
+        expectThrows(try storage.save([]))
+        let original = [profile(.codex)]
+        var json = try requireValue(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [[String: Any]])
+        for key in ["backend", "dshPath", "dshProfile", "lastDshSessionID"] { json[0].removeValue(forKey: key) }
+        try JSONSerialization.data(withJSONObject: json).write(to: legacy)
+        let migrated = try storage.load()
+        expectEqual(migrated.first?.backend, .codex)
+        expectEqual(migrated.first?.id, original.first?.id)
+        expectEqual(migrated.first?.lastThreadID, original.first?.lastThreadID)
+        expectEqual(migrated.first?.dshProfile, "acp")
+    }
+}
+
+@MainActor
 struct SessionStoreTests {
     private func fixture() throws -> (SessionStore, FakeTransport, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let transport = FakeTransport()
-        let store = SessionStore(storage: ProfileStorage(url: directory.appendingPathComponent("servers.json")), makeTransport: { _ in transport })
+        let store = SessionStore(storage: ProfileStorage(url: directory.appendingPathComponent("bots.sqlite")), makeTransport: { _ in transport })
         var profile = ServerProfile()
         profile.host = "server"
         profile.directory = "/project"
@@ -374,7 +448,7 @@ struct DshTests {
     private func fixture(capabilities: Bool = true) throws -> (SessionStore, FakeTransport, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let transport = FakeTransport()
-        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("servers.json")), makeTransport: { _ in transport })
+        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("bots.sqlite")), makeTransport: { _ in transport })
         var profile = ServerProfile()
         profile.backend = .dsh
         profile.host = "server"
@@ -603,7 +677,7 @@ struct ConnectionSwitchTests {
     private func fixture() throws -> (SessionStore, ConnectionProbes, UUID, UUID, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let probes = ConnectionProbes()
-        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("servers.json")), makeTransport: { profile in
+        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("bots.sqlite")), makeTransport: { profile in
             let transport = FakeTransport()
             probes.transports.append(transport)
             transport.handler = { message in
@@ -668,7 +742,7 @@ struct ConnectionSwitchTests {
         expectTrue(store.connected && store.running)
         expectEqual(probes.events, events)
         expectFalse(probes.transports[0].closed)
-        let saved = try requireValue(ProfileStorage(url: root.appendingPathComponent("servers.json")).load().last)
+        let saved = try requireValue(ProfileStorage(url: root.appendingPathComponent("bots.sqlite")).load().last)
         expectEqual(saved.id, draft.id)
         expectTrue(saved.lastThreadID == nil && saved.lastDshSessionID == nil)
         var edited = source
@@ -803,6 +877,9 @@ struct CoreChecks {
         let dsh = DshTests()
         let switching = ConnectionSwitchTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("SQLite round trip, permissions and atomic rollback", { try ProfileStorageTests().testRoundTripOrderAndAtomicRollback() }),
+            ("SQLite migration and no reimport after deletion", { try ProfileStorageTests().testLegacyMigrationAndEmptyDatabaseDoesNotReimport() }),
+            ("SQLite migration failure and legacy compatibility", { try ProfileStorageTests().testMalformedMigrationCanRetryWithoutPartialCommit() }),
             ("Create Bot during task preserves connection and session", { try await switching.testCreateBotDuringTaskPreservesConnectionAndSession() }),
             ("Create Bot offline selects new Bot", { try switching.testCreateBotOfflineSelectsNewBot() }),
             ("Idle connection switch closes and reconnects", { try await switching.testIdleSwitchClosesOldBackendAndConnectsTarget() }),
@@ -847,7 +924,7 @@ struct CoreChecks {
     }
     private static func liveDSH() async {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("servers.json")))
+        let store = SessionStore(storage: ProfileStorage(url: root.appendingPathComponent("bots.sqlite")))
         defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
         do {
             let env = ProcessInfo.processInfo.environment

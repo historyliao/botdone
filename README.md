@@ -79,6 +79,8 @@ make smoke-dsh DSH_HOST=anvildev DSH_PATH=/data/lyy/.nvm/versions/node/v24.21.0/
 
 本次实际窗口另验证了已连接 DSH 时创建 Bot、保留原活动会话、新 Bot 不继承会话、切换、编辑名称及 ⌘N 打开创建表单。
 
+本次 SQLite 存储改造通过 35 项核心检查及 Release 构建，覆盖事务回滚、旧 JSON 迁移、迁移失败重试和删空后不重复导入。
+
 ## 手动验证与设计
 
 - [Codex 终端手动验证](docs/manual-verification.md)
@@ -90,7 +92,7 @@ JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、�
 
 ## 数据与连接生命周期
 
-连接及后端分别使用的最近会话 ID 保存在 `~/Library/Application Support/RemoteCodex/servers.json`，继续使用旧目录以保留已有数据，不保存私钥内容、密码或模型凭据。实际对话上下文保存在远端。
+Bot 配置及两个后端各自的最近会话 ID 保存在 SQLite 数据库 `~/Library/Application Support/RemoteCodex/bots.sqlite`。首次打开新版时，自动从同目录的 `servers.json` 事务迁移，保留 Bot ID、顺序和最近会话；原 JSON 不修改，作为迁移前备份。迁移成功后只读写数据库，即使删空 Bot 也不会重新导入旧数据。迁移失败时显示错误并回滚，可修复原 JSON 后重试。数据库文件权限为 0600，不保存私钥内容、密码或模型凭据。实际对话上下文仍保存在远端，聊天展示记录尚未本地持久化。
 
 两个后端都通过 SSH stdio 启动，不保证断线后任务继续。DSH 正常切换/退出时先关闭会话并保留持久化记录；运行中停止等待后端确认。异常断线后不自动重发任务，避免重复执行。
 

@@ -98,20 +98,3 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         return args + ["--", host, command]
     }
 }
-
-public struct ProfileStorage: Sendable {
-    public let url: URL
-    public init(url: URL? = nil) {
-        self.url = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RemoteCodex/servers.json")
-    }
-    public func load() throws -> [ServerProfile] {
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return try JSONDecoder().decode([ServerProfile].self, from: Data(contentsOf: url))
-    }
-    public func save(_ profiles: [ServerProfile]) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(profiles).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    }
-}
