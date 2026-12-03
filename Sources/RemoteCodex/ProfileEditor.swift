@@ -2,19 +2,20 @@ import SwiftUI
 import RemoteCodexCore
 
 struct ProfileEditor: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var profile: ServerProfile
+    @Binding var profile: ServerProfile
+    var isNew: Bool
+    var close: () -> Void
     var save: (ServerProfile) throws -> Void
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Agent 连接").font(.title2.weight(.semibold))
+            Text(isNew ? "新建 Bot" : "编辑 Bot").font(.title2.weight(.semibold))
             Form {
-                Picker("Agent 类型", selection: $profile.backend) {
+                Picker("运行引擎", selection: $profile.backend) {
                     ForEach(AgentKind.allCases) { kind in Text(kind.title).tag(kind) }
                 }.pickerStyle(.segmented)
-                TextField("名称", text: $profile.name)
+                TextField("Bot 名称", text: $profile.name)
                 TextField("主机 / SSH 别名", text: $profile.host, prompt: Text("例如 dev-server 或 192.168.1.10"))
                 TextField("用户名（可选）", text: $profile.user)
                 TextField("端口（可选）", text: $profile.port, prompt: Text("留空使用 SSH 配置"))
@@ -28,9 +29,9 @@ struct ProfileEditor: View {
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") {
-                    do { try save(profile); dismiss() }
+                Button("取消") { close() }.keyboardShortcut(.cancelAction)
+                Button(isNew ? "创建 Bot" : "保存修改") {
+                    do { try save(profile); close() }
                     catch { self.error = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction)
             }

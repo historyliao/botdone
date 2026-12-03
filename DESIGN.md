@@ -1,12 +1,14 @@
-# remote-agent：macOS 远程 Agent 工作台
+# bots：macOS 远程 Bot 工作台
 
 ## 目标与界面
 
-使用原生 SwiftUI 界面，通过系统 SSH 操作远端 Codex 或 DeepSeek Harness。创建连接时选择后端，保存多个命名连接；当前版本只有一个活动连接、一个前台任务。
+使用原生 SwiftUI 界面，通过系统 SSH 操作远端 Codex 或 DeepSeek Harness。新建 Bot 时选择 Codex 或 DSH 引擎，保存多个命名 Bot；当前版本只有一个活动连接、一个前台任务。
 
-三栏布局：左侧管理 Agent 连接及工作会话，中间显示对话与工具条目，右侧显示模型、任务状态、工具记录、待审批数量和诊断。后端徽标、输入框、回复署名及权限说明随当前 Agent 变化。
+三栏布局：左侧管理 Bot 及工作会话，中间显示对话与工具条目，右侧显示模型、任务状态、工具记录、待审批数量和诊断。后端徽标、输入框、回复署名及权限说明随当前 Bot 变化。
 
 空闲时点击其他连接，执行旧会话优雅关闭 → 选择目标 → 自动连接。切换期间单独加锁，防止重复点击、发送或编辑交错；有活动任务/审批时明确提示先停止。旧连接关闭失败时不选择或启动新目标，保留原会话供处理和重试。
+
+新建 Bot → saveProfile → ProfileStorage 原子保存，只追加配置；在线、连接中或执行中不调用 select，不关闭 SSH、不取消任务、不改变审批及当前会话。离线空闲时选中新 Bot。新身份的最近会话 ID 始终清空，已有身份的编辑仍要求断开。编辑表单与审批共用一个 sheet，审批优先且保留表单草稿。
 
 ## 架构
 
@@ -29,7 +31,7 @@ ProcessTransport：/usr/bin/ssh 子进程、独立 stdout/stderr
 
 ## 配置兼容与身份
 
-应用产品名为 remote-agent，构建输出为 `dist/remote-agent.app`，可执行文件为 RemoteAgent。为继续识别已有安装与连接，保留原 bundle identifier 和 Application Support/RemoteCodex 配置目录。
+应用产品名为 bots，构建输出为 `dist/bots.app`，可执行文件为 Bots。为继续识别已有安装与连接，保留原 bundle identifier 和 Application Support/RemoteCodex 配置目录。
 
 ServerProfile 增加 backend、dshPath、dshProfile 和 lastDshSessionID。旧配置缺少新字段时，显式解码为 Codex，保留 codexPath 和 lastThreadID。后端、SSH 身份、工作目录、profile 或可执行路径变化时清理最近会话引用，避免恢复到不同配置空间。
 

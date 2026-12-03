@@ -1,14 +1,14 @@
 SWIFT ?= swift
-APP := dist/remote-agent.app
+APP := dist/bots.app
 CODEX ?= codex
 
 .PHONY: all build app test test-long check smoke smoke-dsh run clean
 all: app
 build:
-	$(SWIFT) build -c release --product RemoteAgent
+	$(SWIFT) build -c release --product Bots
 app: build
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	cp .build/release/RemoteAgent "$(APP)/Contents/MacOS/RemoteAgent"
+	cp .build/release/Bots "$(APP)/Contents/MacOS/Bots"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
 	codesign --force --sign - "$(APP)"
 test:

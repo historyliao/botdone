@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "RemoteAgent",
+    name: "Bots",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "RemoteAgent", targets: ["RemoteAgent"])],
+    products: [.executable(name: "Bots", targets: ["Bots"])],
     targets: [
         .target(name: "RemoteCodexCore"),
-        .executableTarget(name: "RemoteAgent", dependencies: ["RemoteCodexCore"], path: "Sources/RemoteCodex"),
+        .executableTarget(name: "Bots", dependencies: ["RemoteCodexCore"], path: "Sources/RemoteCodex"),
         .executableTarget(name: "CoreChecks", dependencies: ["RemoteCodexCore"], path: "Tests/RemoteCodexCoreTests")
     ],
     swiftLanguageModes: [.v6]

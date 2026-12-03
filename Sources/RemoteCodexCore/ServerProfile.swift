@@ -10,7 +10,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
 public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
-    public var name = "远程服务器"
+    public var name = "新 Bot"
     public var host = ""
     public var user = ""
     public var port = ""
@@ -54,7 +54,7 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
     }
 
     public func validate() throws {
-        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { throw ClientError("请填写连接名称。") }
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { throw ClientError("请填写 Bot 名称。") }
         guard host.range(of: #"^[A-Za-z0-9\[][A-Za-z0-9_.:\[\]%-]*$"#, options: .regularExpression) != nil else {
             throw ClientError("主机应为 SSH 别名、IP 或域名；用户名请单独填写。")
         }

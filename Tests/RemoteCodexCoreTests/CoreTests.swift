@@ -642,6 +642,49 @@ struct ConnectionSwitchTests {
         try store.saveProfile(codex)
         return (store, probes, dsh.id, codex.id, root)
     }
+    func testCreateBotDuringTaskPreservesConnectionAndSession() async throws {
+        let (store, probes, dsh, _, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        await store.switchConnection(to: dsh)
+        expectTrue(await store.send("pending"))
+        for _ in 0..<8 { await Task.yield() }
+        let session = store.threadID
+        let timeline = store.timeline.entries
+        let events = probes.events
+        let source = try requireValue(store.selectedProfile)
+        var draft = store.newBotDraft()
+        expectTrue(draft.id != source.id)
+        expectEqual(draft.host, source.host)
+        expectEqual(draft.backend, source.backend)
+        expectEqual(draft.directory, source.directory)
+        expectTrue(draft.lastThreadID == nil && draft.lastDshSessionID == nil)
+        draft.lastThreadID = "must-not-inherit"
+        draft.lastDshSessionID = "must-not-inherit"
+        try store.saveProfile(draft)
+        expectEqual(store.profiles.count, 3)
+        expectEqual(store.selectedID, dsh)
+        expectEqual(store.threadID, session)
+        expectEqual(store.timeline.entries, timeline)
+        expectTrue(store.connected && store.running)
+        expectEqual(probes.events, events)
+        expectFalse(probes.transports[0].closed)
+        let saved = try requireValue(ProfileStorage(url: root.appendingPathComponent("servers.json")).load().last)
+        expectEqual(saved.id, draft.id)
+        expectTrue(saved.lastThreadID == nil && saved.lastDshSessionID == nil)
+        var edited = source
+        edited.host = "changed-host"
+        expectThrows(try store.saveProfile(edited))
+        expectEqual(store.selectedProfile, source)
+        expectEqual(probes.events, events)
+    }
+    func testCreateBotOfflineSelectsNewBot() throws {
+        let (store, _, _, _, root) = try fixture()
+        defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
+        let draft = store.newBotDraft()
+        try store.saveProfile(draft)
+        expectEqual(store.selectedID, draft.id)
+        expectFalse(store.connected)
+    }
     func testIdleSwitchClosesOldBackendAndConnectsTarget() async throws {
         let (store, probes, dsh, codex, root) = try fixture()
         defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
@@ -760,6 +803,8 @@ struct CoreChecks {
         let dsh = DshTests()
         let switching = ConnectionSwitchTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("Create Bot during task preserves connection and session", { try await switching.testCreateBotDuringTaskPreservesConnectionAndSession() }),
+            ("Create Bot offline selects new Bot", { try switching.testCreateBotOfflineSelectsNewBot() }),
             ("Idle connection switch closes and reconnects", { try await switching.testIdleSwitchClosesOldBackendAndConnectsTarget() }),
             ("Running connection switch has explicit feedback", { try await switching.testRunningSwitchReportsReasonWithoutCancellingTask() }),
             ("Failed connection close preserves original session", { try await switching.testFailedCloseKeepsOriginalConnectionAndAllowsRetry() }),

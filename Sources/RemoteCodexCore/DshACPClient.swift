@@ -30,7 +30,7 @@ public final class DshACPClient {
         let result = try await rpc.request("initialize", .object([
             "protocolVersion": .number(1),
             "clientCapabilities": .object(["fs": .object(["readTextFile": .bool(false), "writeTextFile": .bool(false)]), "terminal": .bool(false)]),
-            "clientInfo": .object(["name": .string("remote-agent"), "version": .string("0.2.0")])
+            "clientInfo": .object(["name": .string("bots"), "version": .string("0.3.0")])
         ]))
         guard result["protocolVersion"] == .number(1) else { throw ClientError("DSH 返回了不支持的 ACP 版本。") }
         capabilities = result["agentCapabilities"]

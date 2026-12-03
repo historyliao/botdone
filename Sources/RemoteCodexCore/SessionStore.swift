@@ -44,8 +44,19 @@ public final class SessionStore: ObservableObject {
         catch { errorMessage = "配置读取失败：\(error.localizedDescription)" }
     }
 
+    public func newBotDraft() -> ServerProfile {
+        var profile = selectedProfile ?? ServerProfile()
+        profile.id = UUID()
+        profile.name = "新 Bot"
+        profile.lastThreadID = nil
+        profile.lastDshSessionID = nil
+        return profile
+    }
+
     public func saveProfile(_ profile: ServerProfile) throws {
-        guard !connected, !busy, !switching else { throw ClientError("请先断开连接再编辑服务器。") }
+        if profiles.contains(where: { $0.id == profile.id }) && (connected || locked) {
+            throw ClientError("请先断开 Bot 再编辑运行配置。")
+        }
         try profile.validate()
         var updated = profiles
         var profile = profile
@@ -55,10 +66,14 @@ public final class SessionStore: ObservableObject {
                 profile.lastThreadID = nil
             }
             updated[i] = profile
-        } else { updated.append(profile) }
+        } else {
+            profile.lastThreadID = nil
+            profile.lastDshSessionID = nil
+            updated.append(profile)
+        }
         try storage.save(updated)
         profiles = updated
-        select(profile.id)
+        if !connected && !locked { select(profile.id) }
     }
 
     public func removeProfile() {
@@ -86,7 +101,7 @@ public final class SessionStore: ObservableObject {
         guard !busy, !switching, profiles.contains(where: { $0.id == id }) else { return }
         if selectedID == id && connected { return }
         guard !running, prompts.isEmpty else {
-            errorMessage = "当前任务尚未结束，请先停止任务再切换连接。"
+            errorMessage = "当前任务尚未结束，请先停止任务再切换 Bot。"
             return
         }
         switching = true
@@ -144,7 +159,7 @@ public final class SessionStore: ObservableObject {
                 diagnostics += "后端：" + agent + "\n"
             } else {
                 let initialized = try await client.request("initialize", .object([
-                    "clientInfo": .object(["name": .string("remote_agent_macos"), "title": .string("remote-agent"), "version": .string("0.2.0")])
+                    "clientInfo": .object(["name": .string("bots_macos"), "title": .string("bots"), "version": .string("0.3.0")])
                 ]))
                 try check(token)
                 try client.notify("initialized")

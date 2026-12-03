@@ -1,19 +1,19 @@
-# remote-agent
+# bots
 
-原生 macOS 远程 Agent 工作台。创建连接时选择 **Codex** 或 **DeepSeek Harness（DSH ACP）**，通过系统 SSH 在服务器的真实项目目录中对话和执行任务。
+原生 macOS 远程 Bot 工作台。新建 Bot 时选择 **Codex** 或 **DeepSeek Harness（DSH ACP）**，通过系统 SSH 在服务器的真实项目目录中对话和执行任务。
 
-界面分为连接与会话导航、对话工作区、运行详情三栏，显示当前 Agent、模型、任务状态、工具记录和待审批数量。可以保存多个连接，当前版本同时操作一个连接、一个前台任务。
+界面分为 Bot 与会话导航、对话工作区、运行详情三栏，显示当前 Bot、模型、任务状态、工具记录和待审批数量。可以创建多个 Bot，当前版本同时运行一个 Bot 的前台任务。
 
 ## 使用
 
 1. 在远端安装 Codex 或 DSH，完成对应后端的模型配置/登录。
 2. 在 Mac 终端先通过 SSH 登录服务器，核对主机指纹，确保密钥认证可用。
-3. 运行 `make run` 或双击 `dist/remote-agent.app`，点击连接区域的加号。
-4. 选择 Agent 类型，填写连接名称、SSH 别名、远端可执行路径和工作目录。DSH 默认 profile 为 `acp`。
-5. 保存并连接后，直接发送消息，或从会话列表恢复已有上下文。⌘ Return 发送，⌘N 新建会话；执行中可点击停止。
-6. 空闲时点击左侧其他 Agent 连接，会自动关闭旧连接并连接目标；运行中点击会提示先停止任务。旧连接关闭失败时保留原连接和错误信息。
+3. 运行 `make run` 或双击 `dist/bots.app`，点击「新建 Bot」。
+4. 选择运行引擎，填写 Bot 名称、SSH 别名、远端可执行路径和工作目录。DSH 默认 profile 为 `acp`。
+5. 保存并连接后，直接发送消息，或从会话列表恢复已有上下文。⌘ Return 发送，⌘N 新建 Bot，⇧⌘N 新建会话；执行中可点击停止。
+6. 空闲时点击左侧其他 Bot，会自动关闭旧连接并连接目标；运行中点击会提示先停止任务。旧连接关闭失败时保留原连接和错误信息。
 
-已保存的 Codex 连接会继续读取，缺少 backend 字段的旧配置默认按 Codex 处理。程序改名为 remote-agent，同时保留旧版 bundle identifier 和配置路径以兼容现有连接。
+已保存的 Codex 连接会继续读取，缺少 backend 字段的旧配置默认按 Codex 处理。程序改名为 bots，同时保留旧版 bundle identifier 和配置路径以兼容现有连接。
 
 推荐在 `~/.ssh/config` 配置别名：
 
@@ -29,6 +29,8 @@ Host my-dev
 通过 nvm 安装的程序推荐填写远端绝对路径。客户端会把可执行文件所在目录加入远端 PATH，使同目录的 node 可用。工作目录必须是远端绝对路径，不使用 `~`。
 
 本次 DSH 连接使用 `/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh`，工作目录为 `/data/lyy/opensource`。这些值属于服务器，其他环境应替换为实际路径。
+
+新建 Bot 可在已连接或任务执行期间使用。新 Bot 默认复用当前服务器、引擎和工作目录，但使用独立身份，不继承最近会话。创建时保留当前活动 Bot 和任务；离线创建后选中新 Bot。修改已有 Bot 的运行配置需先断开。审批到达时优先显示审批面板，处理后继续编辑 Bot 草稿。
 
 ## 后端能力
 
@@ -58,7 +60,7 @@ make test-long
 make smoke
 ```
 
-- `make app`：Release 构建、打包并 ad-hoc 签名，输出 `dist/remote-agent.app`。
+- `make app`：Release 构建、打包并 ad-hoc 签名，输出 `dist/bots.app`。
 - `make test`：核心检查，包含原 Codex 回归、旧配置迁移、ACP 信封、审批、取消、消息合并和恢复边界。无需 XCTest 或完整 Xcode。
 - `make test-long`：保持 ACP prompt 超过 30 秒，验证不会被管理请求超时误杀，约需 31 秒。
 - `make smoke`：临时 CODEX_HOME 中的真实本机 Codex 握手及列表检查，不调用模型。
@@ -73,7 +75,9 @@ make smoke-dsh DSH_HOST=anvildev DSH_PATH=/data/lyy/.nvm/versions/node/v24.21.0/
 
 此检查使用实际 SessionStore 和 SSH 创建一个持久化测试会话，调用模型只回复标记，再关闭会话；不会自动批准任何权限，也不要求执行工具。检查失败或意外出现权限申请时尝试取消并关闭连接。
 
-2026-12-03 验证环境为 arm64 macOS 26.0.1、Swift 6.2.3。30 项核心检查、31 秒长请求检查、Release 构建及真实 DSH SSH 模型对话检查已通过。实际界面验证了创建 DSH 连接、模型回复、运行中停止、优雅断开及重连后的上下文恢复，旧 Codex 连接保留。Codex 既有回归继续通过，模型/工具测试按各自指南中的记录区分覆盖范围。
+2026-12-03 验证环境为 arm64 macOS 26.0.1、Swift 6.2.3。本次 bots 改名及新建流程通过 32 项核心检查和 Release 构建；此前 DSH 接入已通过 31 秒长请求检查及真实 DSH SSH 模型对话检查。实际界面验证了创建 DSH 连接、模型回复、运行中停止、优雅断开及重连后的上下文恢复，旧 Codex 连接保留。Codex 既有回归继续通过，模型/工具测试按各自指南中的记录区分覆盖范围。
+
+本次实际窗口另验证了已连接 DSH 时创建 Bot、保留原活动会话、新 Bot 不继承会话、切换、编辑名称及 ⌘N 打开创建表单。
 
 ## 手动验证与设计
 
@@ -96,7 +100,7 @@ JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、�
 
 ```text
 Sources/
-  RemoteCodex/              SwiftUI 工作台与应用生命周期（构建产品为 RemoteAgent）
+  RemoteCodex/              SwiftUI 工作台与应用生命周期（构建产品为 Bots）
   RemoteCodexCore/
     ServerProfile.swift     后端类型、旧配置兼容与 SSH 启动参数
     Transport.swift         子进程及双向管道

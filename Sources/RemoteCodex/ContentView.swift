@@ -33,17 +33,32 @@ struct ContentView: View {
                 }
             }.background(Color(nsColor: .textBackgroundColor))
         }
-        .sheet(item: $editing) { profile in ProfileEditor(profile: profile) { try store.saveProfile($0) } }
-        .sheet(item: Binding(get: { store.prompts.first }, set: { _ in })) { prompt in
-            PromptView(prompt: prompt, entries: store.timeline.entries, stop: { Task { await store.stop() } }) { accept, answers in
-                store.answer(prompt, accept: accept, answers: answers)
-            }.id(prompt.id).interactiveDismissDisabled()
+        .onReceive(NotificationCenter.default.publisher(for: .newBotRequested)) { _ in beginNewBot() }
+        .sheet(isPresented: Binding(get: { editing != nil || !store.prompts.isEmpty }, set: { presented in
+            if !presented && store.prompts.isEmpty { editing = nil }
+        })) {
+            Group {
+                if let prompt = store.prompts.first {
+                    PromptView(prompt: prompt, entries: store.timeline.entries, stop: { Task { await store.stop() } }) { accept, answers in
+                        store.answer(prompt, accept: accept, answers: answers)
+                    }.id(prompt.id)
+                } else if let profile = editing {
+                    ProfileEditor(profile: Binding(get: { editing ?? profile }, set: { editing = $0 }),
+                                  isNew: !store.profiles.contains { $0.id == profile.id }, close: { editing = nil }) {
+                        try store.saveProfile($0)
+                    }
+                }
+            }.interactiveDismissDisabled(!store.prompts.isEmpty)
         }
         .toolbar {
             ToolbarItem {
                 Button { showInspector.toggle() } label: { Image(systemName: "sidebar.right") }.help("显示运行详情")
             }
         }
+    }
+
+    private func beginNewBot() {
+        if editing == nil { editing = store.newBotDraft() }
     }
 
     private var sidebar: some View {
@@ -53,14 +68,14 @@ struct ContentView: View {
                     .font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
                     .frame(width: 40, height: 40).background(.blue.gradient, in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("remote-agent").font(.system(size: 18, weight: .semibold))
-                    Text("远程 Agent 工作台").font(.caption).foregroundStyle(.secondary)
+                    Text("bots").font(.system(size: 18, weight: .semibold))
+                    Text("远程 Bot 工作台").font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(18)
-            sectionHeading("AGENT 连接") {
-                Button { editing = ServerProfile() } label: { Image(systemName: "plus") }
-                    .disabled(store.connected || store.busy || store.switching).help("创建连接")
-            }
+            Button(action: beginNewBot) { Label("新建 Bot", systemImage: "plus").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).padding(.horizontal, 14).padding(.bottom, 8)
+                .help("新建 Bot ⌘N，不中断当前任务")
+            sectionHeading("我的 BOTS") { EmptyView() }
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(store.profiles) { profile in
@@ -81,26 +96,26 @@ struct ContentView: View {
                                 .background(store.selectedID == profile.id ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10))
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).disabled(store.busy || store.switching)
-                            .help(store.running ? "请先停止当前任务再切换连接" : "切换并连接此 Agent")
+                            .help(store.running ? "请先停止当前任务再切换 Bot" : "切换并启动此 Bot")
                     }
                     if store.profiles.isEmpty {
-                        Button { editing = ServerProfile() } label: {
-                            Label("添加第一个 Agent", systemImage: "plus.circle").frame(maxWidth: .infinity).padding(12)
+                        Button(action: beginNewBot) {
+                            Label("创建第一个 Bot", systemImage: "plus.circle").frame(maxWidth: .infinity).padding(12)
                         }.buttonStyle(.plain).foregroundStyle(.blue)
                     }
                 }.padding(.horizontal, 10)
             }.frame(maxHeight: min(CGFloat(max(store.profiles.count, 1)) * 66 + 14, 210))
             if store.selectedProfile != nil {
                 HStack {
-                    Button { editing = store.selectedProfile } label: { Image(systemName: "slider.horizontal.3") }.help("编辑连接")
+                    Button { editing = store.selectedProfile } label: { Image(systemName: "slider.horizontal.3") }.help("编辑 Bot")
                         .disabled(store.connected || store.busy || store.switching)
-                    Button(role: .destructive) { store.removeProfile() } label: { Image(systemName: "trash") }.help("删除连接")
+                    Button(role: .destructive) { store.removeProfile() } label: { Image(systemName: "trash") }.help("删除 Bot")
                         .disabled(store.connected || store.busy || store.switching)
                     Spacer()
                     if store.connected {
                         Button("断开") { Task { await store.disconnectGracefully() } }.disabled(store.locked)
                     } else {
-                        Button("连接") { Task { await store.connect() } }.buttonStyle(.borderedProminent)
+                        Button("启动 Bot") { Task { await store.connect() } }.buttonStyle(.borderedProminent)
                             .disabled(store.busy || store.switching).keyboardShortcut("r", modifiers: [.command, .shift])
                     }
                 }.buttonStyle(.borderless).controlSize(.small).padding(14)
@@ -110,7 +125,7 @@ struct ContentView: View {
                 Button { Task { await store.refreshThreads() } } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(!store.connected || store.locked || !store.canListSessions).help("刷新会话")
                 Button { Task { await store.newThread() } } label: { Image(systemName: "square.and.pencil") }
-                    .disabled(!store.connected || store.locked).help("新建会话 ⌘N")
+                    .disabled(!store.connected || store.locked).help("新建会话 ⇧⌘N")
             }
             ScrollView {
                 LazyVStack(spacing: 4) {
@@ -156,7 +171,7 @@ struct ContentView: View {
                 .font(.title2).frame(width: 42, height: 42).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(store.selectedProfile?.name ?? "Agent 工作空间").font(.headline)
+                    Text(store.selectedProfile?.name ?? "Bot 工作空间").font(.headline)
                     Text(store.backend.badge).font(.system(size: 9, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 6).padding(.vertical, 3).background(accent.opacity(0.09), in: Capsule()).foregroundStyle(accent)
                 }
@@ -187,7 +202,7 @@ struct ContentView: View {
                     if store.timeline.entries.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             Text(store.historyNotice == nil ? "从一个任务开始" : "继续这个会话").font(.system(size: 27, weight: .semibold))
-                            Text(store.historyNotice == nil ? "选择远端 Agent，让它在真实工作目录中阅读代码、执行命令并完成任务。" : "远端上下文已恢复。发送新消息继续工作，此后收到的内容会显示在这里。")
+                            Text(store.historyNotice == nil ? "选择远端 Bot，让它在真实工作目录中阅读代码、执行命令并完成任务。" : "远端上下文已恢复。发送新消息继续工作，此后收到的内容会显示在这里。")
                                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 8) {
                                 Label("Codex", systemImage: "terminal")
@@ -218,7 +233,7 @@ struct ContentView: View {
                     .font(.system(size: 13)).foregroundStyle(entry.kind == "userMessage" ? Color.secondary : accent)
                     .frame(width: 28, height: 28).background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(entry.kind == "userMessage" ? "你" : store.backend.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(entry.kind == "userMessage" ? "你" : (store.selectedProfile?.name ?? store.backend.title)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     if entry.kind == "userMessage" { Text(entry.text).textSelection(.enabled) }
                     else { Text(.init(entry.text)).textSelection(.enabled) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -257,7 +272,7 @@ struct ContentView: View {
                     .disabled(!store.connected || store.locked)
                     .overlay(alignment: .topLeading) {
                         if draft.isEmpty {
-                            Text(store.connected ? "向 \(store.backend.title) 描述任务…" : "连接 Agent 后开始对话")
+                            Text(store.connected ? "向 \(store.backend.title) 描述任务…" : "启动 Bot 后开始对话")
                                 .foregroundStyle(.tertiary).padding(14).allowsHitTesting(false)
                         }
                     }
@@ -283,7 +298,8 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 22) {
                 Text("运行详情").font(.headline)
                 VStack(alignment: .leading, spacing: 12) {
-                    detailRow("Agent", store.backend.title)
+                    detailRow("Bot", store.selectedProfile?.name ?? "未选择")
+                    detailRow("运行引擎", store.backend.title)
                     detailRow("状态", store.status)
                     detailRow("模型", store.model.isEmpty ? "由远端配置" : store.model)
                     detailRow("传输", store.backend == .dsh ? "SSH / ACP v1" : "SSH / app-server")
