@@ -1,6 +1,10 @@
 package server
 
 func decorate(s *State) {
+	for key, m := range s.Members {
+		m.Connection = m.connection()
+		s.Members[key] = m
+	}
 	for key, r := range s.Runtimes {
 		m := s.Members[key]
 		r.Actions = []string{"draft", "service-status", "service-logs", "service-restart"}

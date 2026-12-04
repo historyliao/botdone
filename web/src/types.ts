@@ -5,6 +5,7 @@ export interface Identity {
   sourceMemberID?: string;
 }
 export interface Member {
+  connection?: string;
   id: string;
   name: string;
   host: string;

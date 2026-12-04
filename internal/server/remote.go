@@ -124,7 +124,11 @@ func (a *App) ensureRemote(key string) (*remote, error) {
 	p := &remote{app: a, key: key, pending: map[string]chan response{}, ready: make(chan struct{}), done: make(chan struct{})}
 	a.peers[key] = p
 	a.mu.Unlock()
-	ep, e := a.deploy(m)
+	m, e := a.discover(m)
+	var ep endpoint
+	if e == nil {
+		ep, e = a.deploy(m)
+	}
 	select {
 	case <-p.done:
 		e = fmt.Errorf("连接已取消")

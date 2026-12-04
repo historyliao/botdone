@@ -24,7 +24,7 @@ BotDone 是支持 Codex 和 DeepSeek Harness（DSH ACP）的项目与 Agent 团�
 
 1. 在 Server 所在机器配置 SSH 密钥、别名和 known_hosts；先手动 SSH 登录并核对主机指纹。远端 Linux 需具备用户 systemd、flock、sha256sum，并已安装和配置 Codex / DSH。
 2. 先独立启动 Server，再双击 `dist/botdone.app`，填写 Server 来源地址（HTTPS 或回环 HTTP）。Electron 加载该服务提供的 Web 工作台，不包含、启动或关闭 Server。关闭窗口隐藏到后台，退出只关闭客户端。应用菜单“连接 Server…”可切换服务。
-3. 添加长期成员，选择 manager / worker、专业职责、执行引擎与 SSH 环境。通过 nvm 安装的 DSH 推荐填写绝对路径，例如 `/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh`。
+3. 添加长期成员，选择 manager / worker、专业职责和执行引擎。SSH 连接统一填写别名或 `user@host:port`（IPv6 带端口使用 `user@[IPv6]:port`）；留空用户和端口时沿用 SSH 配置。连接时自动查找 Agent 可执行文件，DSH 固定使用 acp。
 4. 创建项目，填写目标、验收条件、已存在的远端绝对目录，选择 manager 和同 SSH 环境中的 worker。项目概览可继续添加 worker。成员拥有独立的个人会话与项目运行身份。
 5. 在“团队对话”中与成员讨论，创建工作项并明确分派。Enter 发送，Shift+Enter 换行，⌘Enter 不发送。
 6. 执行过程中在对话页审批；完成后填写验收证据，通过或退回工作项。所有工作项验收通过后可完成项目。
@@ -159,3 +159,5 @@ launchctl bootout "gui/$(id -u)/dev.botdone.server"
 安装验证：本机完成首次安装与重复安装；launchd 服务运行、Web 首页及 API 均正常。验证异常退出后自动重启，已有 3 名成员及 6 条业务记录保留，安装前快照 integrity_check 为 ok。安装期间未在远端执行机器部署或修改服务。
 
 当前 Server 不提供用户认证，仍只监听回环地址并校验 Host、写入 Origin 和 WebSocket Origin。远端 botdoned 的 WSS 身份校验及 SSH 认证保持原有协议。安装器仅在升级旧版服务时读取旧启动日志以核实活动状态，新 Server 不生成登录 token。
+
+成员表单不展示 Codex/DSH 路径、DSH profile 或执行节点 WSS 地址。Server 通过 SSH 登录环境查找命令，找不到时检查常见安装位置（含 ~/.local/bin、nvm）；旧成员保存的绝对路径仍优先兼容。未找到 Agent 会报告安装/PATH 错误，不会在本机代执行。新成员的 botdoned 地址、端口和证书由部署流程获取，并自动建立 SSH 隧道，无需手填。

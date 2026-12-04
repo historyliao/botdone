@@ -103,3 +103,11 @@ botdone/
 移除 /api/auth、业务 Cookie 校验、启动 token、Web 登录引导和 Electron 凭据输入。API/WS 直接访问，原有业务规则和 Agent 工具审批继续由后端执行；仅移除用户登录，不修改执行节点 WSS 身份或 SSH。安装器健康检查默认无认证，旧版升级时仅为核实任务状态兼容读取旧日志凭据。
 
 本轮验证：Go race 回归、TypeScript 检查、Web/双架构执行资源构建、桌面连接地址测试和 Electron 打包通过。已更新本机 launchd 安装；无 Cookie 请求 /api/state 返回 200，原有 3 名成员保留。实际 Electron 仅输入服务地址即可进入工作台、建立实时连接；跨来源写入/WS 与无效 Host 仍由后端拒绝。
+
+## 成员连接表单简化
+
+SSH 用户/主机/端口合为 connection 输入，后端解析为原 host/user/port 字段，保持旧库、SSH 参数、项目环境比较兼容；仅在读取快照时生成显示值，不在数据库中存储重复身份。保存、创建项目、派单继续走原校验和互斥逻辑。
+
+移除 Agent 路径、DSH profile 与 WSS 地址输入。新建和保存成员固定 DSH profile=acp；ensureRemote 在部署/attach 前，通过同一 SSH 账号登录 shell 的 command -v 查找选定引擎，兼容旧绝对路径，并探测常见安装位置及 nvm。探测失败不启动后端进程或提交任务，结果保留失败诊断。旧成员 WSS 直连设置保留兼容，默认 SSH 获取动态监听信息并自动建隧道。两种引擎使用同一份成员表单，不展示另一引擎的配置。
+
+成员表单验证：Go race 回归（含新增 SSH 单字段解析、IPv6、固定 ACP 和程序发现脚本测试）、TypeScript 和 Web 构建通过；实际 Electron 验证 Codex/DSH 切换后仅显示合并的 SSH 配置与共享字段，已更新本机 launchd 服务。现有远端 SSH 返回 Connection refused，因此真实远端探测未通过，本轮未手动提交模型任务。

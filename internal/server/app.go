@@ -180,6 +180,9 @@ func (a *App) Action(v Action) (any, error) {
 		switch v.Type {
 		case "save-member":
 			m := v.Member
+			if e := m.normalizeConnection(); e != nil {
+				return e
+			}
 			if m.ID != "" {
 				if _, exists := s.Members[m.ID]; !exists {
 					return fmt.Errorf("成员不存在")
@@ -197,9 +200,7 @@ func (a *App) Action(v Action) (any, error) {
 			if m.DshPath == "" {
 				m.DshPath = "dsh"
 			}
-			if m.DshProfile == "" {
-				m.DshProfile = "acp"
-			}
+			m.DshProfile = "acp"
 			if e := validateMember(m); e != nil {
 				return e
 			}

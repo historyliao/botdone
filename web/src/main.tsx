@@ -23,6 +23,7 @@ const newMember = (): Member => ({
   id: "",
   name: "",
   host: "",
+  connection: "",
   user: "",
   port: "",
   identityFile: "",
@@ -826,30 +827,14 @@ function App() {
                       <option value="dsh">DSH</option>
                     </select>
                   </Field>
-                  <Field title="主机 / SSH 别名">
+                  <Field title="SSH 连接">
                     <input
                       required
-                      value={member.host}
+                      value={member.connection ?? member.host}
                       onChange={(e) =>
-                        setMember({ ...member, host: e.target.value })
+                        setMember({ ...member, connection: e.target.value })
                       }
-                    />
-                  </Field>
-                  <Field title="用户名">
-                    <input
-                      value={member.user}
-                      onChange={(e) =>
-                        setMember({ ...member, user: e.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field title="端口">
-                    <input
-                      value={member.port}
-                      onChange={(e) =>
-                        setMember({ ...member, port: e.target.value })
-                      }
-                      placeholder="使用 SSH 配置"
+                      placeholder="dev-server 或 user@host:22"
                     />
                   </Field>
                 </div>
@@ -862,30 +847,6 @@ function App() {
                     placeholder="Server 所在机器上的路径"
                   />
                 </Field>
-                <Field title="Codex 路径">
-                  <input
-                    value={member.codexPath}
-                    onChange={(e) =>
-                      setMember({ ...member, codexPath: e.target.value })
-                    }
-                  />
-                </Field>
-                <Field title="DSH 路径">
-                  <input
-                    value={member.dshPath}
-                    onChange={(e) =>
-                      setMember({ ...member, dshPath: e.target.value })
-                    }
-                  />
-                </Field>
-                <Field title="DSH profile">
-                  <input
-                    value={member.dshProfile}
-                    onChange={(e) =>
-                      setMember({ ...member, dshProfile: e.target.value })
-                    }
-                  />
-                </Field>
                 <Field title="远端工作目录">
                   <input
                     required
@@ -894,15 +855,6 @@ function App() {
                       setMember({ ...member, directory: e.target.value })
                     }
                     placeholder="/data/project"
-                  />
-                </Field>
-                <Field title="botdoned 私网 WSS 地址（可选）">
-                  <input
-                    value={member.daemonURL}
-                    onChange={(e) =>
-                      setMember({ ...member, daemonURL: e.target.value })
-                    }
-                    placeholder="留空自动建立 SSH 隧道"
                   />
                 </Field>
               </>

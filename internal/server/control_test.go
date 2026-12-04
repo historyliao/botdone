@@ -95,6 +95,7 @@ func TestEnvironmentAndGlobalDirectoryGate(t *testing.T) {
 	worker := testMember(t, a, "worker")
 	other := testMember(t, a, "worker")
 	other.Host = "another"
+	other.Connection = ""
 	if _, e := a.Action(Action{Type: "save-member", Member: other}); e != nil {
 		t.Fatal(e)
 	}

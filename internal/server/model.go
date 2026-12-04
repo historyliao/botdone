@@ -41,6 +41,7 @@ type Identity struct {
 	Instructions   string `json:"instructions,omitempty"`
 }
 type Member struct {
+	Connection       string   `json:"connection,omitempty"`
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
 	Host             string   `json:"host"`
