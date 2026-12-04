@@ -1,4 +1,4 @@
-package control
+package server
 
 import (
 	"context"
@@ -283,7 +283,7 @@ func TestRealDaemonConversationPermissionAndReconnect(t *testing.T) {
 			}
 			a := testApp(t)
 			m := testMember(t, a, "worker")
-			fixture, e := filepath.Abs("../testdata/acp_backend.py")
+			fixture, e := filepath.Abs("../botdoned/testdata/acp_backend.py")
 			if e != nil {
 				t.Fatal(e)
 			}

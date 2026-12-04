@@ -9,7 +9,7 @@ let package = Package(
         .systemLibrary(name: "CSQLite"),
         .target(name: "RemoteCodexCore", dependencies: ["CSQLite"]),
         .executableTarget(name: "botdone", dependencies: ["RemoteCodexCore"], path: "Sources/RemoteCodex"),
-        .executableTarget(name: "CoreChecks", dependencies: ["RemoteCodexCore"], path: "Tests/RemoteCodexCoreTests")
+        .executableTarget(name: "CoreChecks", dependencies: ["RemoteCodexCore"], path: "tests/RemoteCodexCoreTests")
     ],
     swiftLanguageModes: [.v6]
 )

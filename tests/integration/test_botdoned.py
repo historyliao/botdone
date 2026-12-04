@@ -14,7 +14,7 @@ import unittest
 import uuid
 
 SCRIPT = Path(__file__).resolve().parents[2] / '.build/daemon/botdoned-host'
-FAKE = Path(__file__).resolve().parent.parent.joinpath('testdata/acp_backend.py').read_text()
+FAKE = Path(__file__).resolve().parents[2].joinpath('internal/botdoned/testdata/acp_backend.py').read_text()
 
 
 class WebSocketWriter:

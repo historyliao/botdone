@@ -1,4 +1,4 @@
-module botdone/botdoned
+module github.com/historyliao/botdone
 
 go 1.23
 

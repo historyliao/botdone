@@ -1,7 +1,6 @@
 package main
 
 import (
-	"botdone/botdoned/control"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -15,6 +14,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/historyliao/botdone/internal/server"
 )
 
 func run() error {
@@ -41,7 +42,7 @@ func run() error {
 	if _, e = os.Stat(filepath.Join(*web, "index.html")); e != nil {
 		return fmt.Errorf("缺少 Web 构建产物，请先 make web: %w", e)
 	}
-	a, e := control.Open(control.Config{Database: *db, Legacy: *legacy, Web: *web, Resources: *resources})
+	a, e := server.Open(server.Config{Database: *db, Legacy: *legacy, Web: *web, Resources: *resources})
 	if e != nil {
 		return e
 	}
@@ -60,7 +61,7 @@ func run() error {
 		return e
 	}
 	token := hex.EncodeToString(b)
-	handler := control.HTTP{App: a, Token: token, Origin: origin}
+	handler := server.HTTP{App: a, Token: token, Origin: origin}
 	if e = handler.Validate(); e != nil {
 		return e
 	}

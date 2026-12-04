@@ -12,7 +12,7 @@ web:
 	npm run build --prefix web
 server:
 	mkdir -p .build/server
-	cd daemon && CGO_ENABLED=0 $(GO) build -trimpath -o ../.build/server/botdone-server ./cmd/botdone-server
+	CGO_ENABLED=0 $(GO) build -trimpath -o .build/server/botdone-server ./cmd/botdone-server
 build: server web
 app:
 	npm run package --prefix desktop
@@ -34,21 +34,21 @@ app-legacy:
 test-long:
 	$(SWIFT) run CoreChecks --long-prompt
 daemon-deps:
-	cd daemon && $(GO) mod tidy
+	$(GO) mod tidy
 daemon-format:
-	cd daemon && $(GO) fmt ./...
+	$(GO) fmt ./...
 daemon-host:
 	mkdir -p .build/daemon
-	cd daemon && CGO_ENABLED=0 $(GO) build -trimpath -o ../.build/daemon/botdoned-host .
+	CGO_ENABLED=0 $(GO) build -trimpath -o .build/daemon/botdoned-host ./cmd/botdoned
 daemon-assets:
 	mkdir -p .build/daemon
-	cd daemon && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -o ../.build/daemon/botdoned-linux-amd64 .
-	cd daemon && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -o ../.build/daemon/botdoned-linux-arm64 .
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -o .build/daemon/botdoned-linux-amd64 ./cmd/botdoned
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -o .build/daemon/botdoned-linux-arm64 ./cmd/botdoned
 	python3 scripts/daemon_manifest.py
 test-daemon: daemon-host
-	cd daemon && BOTDONE_TEST_DAEMON="$(CURDIR)/.build/daemon/botdoned-host" $(GO) test -race ./...
+	BOTDONE_TEST_DAEMON="$(CURDIR)/.build/daemon/botdoned-host" $(GO) test -race ./...
 test-daemon-integration: daemon-host
-	python3 -m unittest discover -s daemon/integration -p 'test_*.py' -v
+	python3 -m unittest discover -s tests/integration -p 'test_*.py' -v
 install-daemon: daemon-host
 	sh scripts/install_botdoned.sh "$$(shasum -a 256 .build/daemon/botdoned-host | cut -d ' ' -f 1)" "$$(.build/daemon/botdoned-host version)" < .build/daemon/botdoned-host
 smoke:

@@ -1,4 +1,4 @@
-package main
+package botdoned
 
 import (
 	"crypto/ecdsa"
@@ -362,7 +362,7 @@ func migrateLegacy(root, source string) error {
 	return os.Rename(temp, filepath.Join(root, "state.sqlite"))
 }
 
-func main() {
+func Run() {
 	syscall.Umask(0077)
 	home, e := os.UserHomeDir()
 	if e != nil {

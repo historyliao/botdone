@@ -101,3 +101,17 @@ Server 首次启动在新库为空时只读导入旧版 v6 数据：成员、项
 - [Codex 终端手动验证](docs/manual-verification.md)
 - [DSH ACP 终端手动验证](docs/deepseek-harness-acp-manual-verification.md)
 - [DSH ACP 协议与源码依据](docs/deepseek-harness-acp-design.md)
+
+## 源码目录
+
+```text
+cmd/botdone-server/     业务 Server 入口
+cmd/botdoned/           远端执行节点入口
+internal/server/       业务逻辑、SQLite、API、远端连接
+internal/botdoned/      执行节点实现及 CLI
+web/                   React 工作台
+desktop/               独立 Electron 客户端
+tests/integration/     执行节点和安装集成测试
+```
+
+Go module 位于仓库根目录，两套程序分别构建，源码不再统一放在 daemon/ 下。

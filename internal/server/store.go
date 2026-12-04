@@ -1,4 +1,4 @@
-package control
+package server
 
 import (
 	"database/sql"

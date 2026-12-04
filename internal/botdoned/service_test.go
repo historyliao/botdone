@@ -1,4 +1,4 @@
-package main
+package botdoned
 
 import (
 	"crypto/tls"

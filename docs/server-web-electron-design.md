@@ -54,7 +54,7 @@ HTTP /api/state 返回成员、项目、runtime、消息及可用操作；POST /
 
 ## 实施与验证记录
 
-实现目录：`daemon/control/` 为业务服务、数据与远端连接，`daemon/cmd/botdone-server/` 为 Server 入口，`web/` 为 React 界面，`desktop/` 为 Electron 壳。`make app` 默认生成 Electron 版 `dist/botdone.app`，不再打包 SwiftUI。桌面页面由本机 Server 提供，与浏览器使用同一构建产物；当前无需额外 preload 或页面 Node 权限。
+实现目录：`internal/server/` 为业务服务、数据与远端连接，`cmd/botdone-server/` 为 Server 入口，`web/` 为 React 界面，`desktop/` 为 Electron 壳。`make app` 默认生成 Electron 版 `dist/botdone.app`，不再打包 SwiftUI。桌面页面由本机 Server 提供，与浏览器使用同一构建产物；当前无需额外 preload 或页面 Node 权限。
 
 业务库 schema v1 使用 records 表按 member/project/runtime 保存 JSON 记录，SQLite 事务中仅更新发生变化的记录；legacy_cache 保存原始历史和导入标记。后端统一计算 runtime 和工作项的 actions，以及审批 choices，页面只渲染返回的操作。独占文件锁保护同一数据库，进程退出不删除数据。
 
@@ -73,3 +73,25 @@ Electron 首次打开显示本地连接页，填写独立 Server 的来源地址
 桌面构建 `make app` 无 Server/Web/Go 依赖；独立服务使用 `make build daemon-assets` 或 `make serve`。Electron 配置位于 `~/Library/Application Support/botdone/server.json`，仅保存来源地址。凭据仅用于服务认证，Cookie 保存在按服务来源隔离的 Chromium 会话中；不通过 URL 携带。
 
 本次修订验证：独立 Server 编译、12 项 Go race 测试及 2 项桌面连接地址检查通过；实际 Electron 连接隔离 Server，API 认证返回 200，业务页面无 Node/preload 接口；退出 Electron 后 Server 仍正常响应，配置仅包含 origin。联调发现已有测试在服务首次生成证书时立即运行 inspect 会竞争初始化，测试改为等待服务发布 endpoint 后检查，未更改生产初始化逻辑。桌面包不包含 Server、Web 或 botdoned 资源；未在用户 Linux 实机部署。本地测试 Server 仅用于验证，不作为产品默认部署。
+
+## Go 源码布局
+
+```text
+botdone/
+    go.mod
+    go.sum
+    cmd/
+        botdone-server/main.go    业务 Server 程序入口
+        botdoned/main.go          执行节点程序入口
+    internal/
+        server/                  业务规则、存储、HTTP 与远端连接
+        botdoned/                执行节点 CLI、服务、Agent 子进程管理
+            testdata/            模拟 Agent 测试资源
+    tests/integration/           执行节点与安装集成测试
+    web/                         共享 Web UI
+    desktop/                     独立 Electron 客户端
+```
+
+两个 Go 程序共用根目录 module `github.com/historyliao/botdone`，通过 cmd 分别构建，不再使用 daemon 根目录代表不同职责。原 control 包改为 internal/server，执行节点实现为 internal/botdoned；两者不互相依赖。构建入口为 make server 与 make daemon-assets，产物名称及远端部署路径保持兼容。`.build/daemon/` 是执行节点构建资源目录，不是源码包。旧 Swift 核心检查的模拟 Agent 路径同步调整。
+
+目录重组验证：make server、make daemon-assets、make test-daemon、make test-daemon-integration 和 make test-legacy 通过；包括 12 项 Go race 测试、10 项 Python 集成测试、46 项 Swift 核心检查。测试目录统一为小写 tests/，避免 macOS/Linux 路径大小写不一致。该变更不修改业务逻辑、远端数据、协议或 Electron 产物。

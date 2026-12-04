@@ -972,7 +972,7 @@ struct SupervisorIntegrationTests {
         let root = URL(fileURLWithPath: "/tmp/bots-" + UUID().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let binary = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/daemon/botdoned-host").path
-        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("daemon/testdata/acp_backend.py")
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("internal/botdoned/testdata/acp_backend.py")
         let executable = root.appendingPathComponent("backend")
         try FileManager.default.copyItem(at: fixture, to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)

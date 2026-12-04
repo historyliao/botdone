@@ -1,4 +1,4 @@
-package control
+package server
 
 func decorate(s *State) {
 	for key, r := range s.Runtimes {
