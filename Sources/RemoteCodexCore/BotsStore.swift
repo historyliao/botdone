@@ -8,6 +8,11 @@ public final class BotsStore: ObservableObject {
     @Published public var errorMessage: String?
     private var runtimes: [UUID: SessionStore] = [:]
     private var observations: [UUID: AnyCancellable] = [:]
+    private var saves: [UUID: Task<Void, Never>] = [:]
+    private var restoreIDs: [UUID] = []
+    private var restored = false
+    private var shuttingDown = false
+    private let persistence: RuntimePersistence
     private let storage: ProfileStorage
     private let makeTransport: ((ServerProfile) throws -> any Transport)?
     private let empty: SessionStore
@@ -17,6 +22,7 @@ public final class BotsStore: ObservableObject {
 
     public init(storage: ProfileStorage = ProfileStorage(), makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
+        self.persistence = RuntimePersistence(storage)
         self.makeTransport = makeTransport
         var placeholder = ServerProfile()
         placeholder.name = "未选择 Bot"
@@ -24,7 +30,8 @@ public final class BotsStore: ObservableObject {
         do {
             profiles = try storage.load()
             for profile in profiles { install(profile) }
-            selectedID = profiles.first?.id
+            let selected = try storage.loadSelection()
+            selectedID = profiles.contains { $0.id == selected } ? selected : profiles.first?.id
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -32,13 +39,24 @@ public final class BotsStore: ObservableObject {
 
     private func install(_ profile: ServerProfile) {
         let runtime = SessionStore(profile: profile, storage: storage, makeTransport: makeTransport)
+        do {
+            if let snapshot = try storage.loadSnapshot(profile.id) {
+                runtime.restore(snapshot)
+                if snapshot.wasConnected { restoreIDs.append(profile.id) }
+            }
+        } catch { errorMessage = "缓存读取失败：" + error.localizedDescription }
         runtimes[profile.id] = runtime
-        observations[profile.id] = runtime.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        observations[profile.id] = runtime.objectWillChange.sink { [weak self] _ in
+            guard let self else { return }
+            self.objectWillChange.send()
+            self.scheduleSave(profile.id)
+        }
     }
 
     public func select(_ id: UUID) {
         guard runtimes[id] != nil else { return }
         selectedID = id
+        Task { do { try await persistence.select(id) } catch { errorMessage = error.localizedDescription } }
     }
 
     public func activate(_ id: UUID) async {
@@ -72,6 +90,7 @@ public final class BotsStore: ObservableObject {
         do {
             let updated = try storage.load().filter { $0.id != id }
             try storage.save(updated)
+            saves.removeValue(forKey: id)?.cancel()
             observations.removeValue(forKey: id)
             runtimes.removeValue(forKey: id)
             profiles = updated
@@ -79,7 +98,41 @@ public final class BotsStore: ObservableObject {
         } catch { errorMessage = error.localizedDescription }
     }
 
+    private func scheduleSave(_ id: UUID) {
+        guard !shuttingDown else { return }
+        saves[id]?.cancel()
+        saves[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard let self, let runtime = self.runtimes[id] else { return }
+            do { try await self.persistence.save(runtime.snapshot(), id: id) }
+            catch { self.errorMessage = "缓存保存失败：" + error.localizedDescription }
+        }
+    }
+
+    public func flush() async {
+        for save in saves.values { save.cancel() }
+        saves = [:]
+        for (id, runtime) in runtimes {
+            do { try await persistence.save(runtime.snapshot(), id: id) }
+            catch { errorMessage = "缓存保存失败：" + error.localizedDescription }
+        }
+        do { try await persistence.select(selectedID) } catch { errorMessage = error.localizedDescription }
+    }
+
+    public func restoreOnline() async {
+        guard !restored else { return }
+        restored = true
+        let ids = Array(Set(restoreIDs))
+        for start in stride(from: 0, to: ids.count, by: 3) {
+            let batch = ids[start..<min(start + 3, ids.count)].compactMap { runtimes[$0] }
+            let tasks = batch.map { runtime in Task { @MainActor in await runtime.connect() } }
+            for task in tasks { await task.value }
+        }
+    }
+
     public func shutdown() async {
+        shuttingDown = true
+        await flush()
         let all = Array(runtimes.values)
         let tasks = all.map { runtime in Task { @MainActor in await runtime.disconnectGracefully(force: true) } }
         for task in tasks { _ = await task.value }

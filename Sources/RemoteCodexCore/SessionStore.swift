@@ -21,6 +21,7 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var model = ""
     @Published public private(set) var timeline = Timeline()
     @Published public private(set) var prompts: [ServerPrompt] = []
+    @Published public private(set) var taskUncertain = false
     private var turnID: String?
     private var completedTurns: Set<String> = []
     private var hydratingHistory = false
@@ -50,6 +51,24 @@ public final class SessionStore: ObservableObject {
         self.makeTransport = makeTransport ?? { try ProcessTransport(arguments: $0.sshArguments()) }
         profiles = [profile]
         selectedID = profile.id
+    }
+
+    public func snapshot() -> RuntimeSnapshot {
+        var sessions = sessionViews
+        if let threadID { sessions[threadID] = timeline }
+        return RuntimeSnapshot(activeSessionID: threadID, sessions: sessions, wasConnected: connected || busy,
+                               taskUncertain: running || taskUncertain, draft: draft, model: model)
+    }
+
+    public func restore(_ snapshot: RuntimeSnapshot) {
+        sessionViews = snapshot.sessions
+        threadID = snapshot.activeSessionID
+        timeline = threadID.flatMap { sessionViews[$0] } ?? Timeline()
+        draft = snapshot.draft
+        model = snapshot.model
+        taskUncertain = snapshot.taskUncertain
+        status = taskUncertain ? "任务结果待确认" : (snapshot.wasConnected ? "待恢复" : "未连接")
+        if taskUncertain { historyNotice = "上次任务的结果尚未确认，不会自动重新发送。" }
     }
 
     public func newBotDraft() -> ServerProfile {
@@ -129,7 +148,6 @@ public final class SessionStore: ObservableObject {
         disconnect()
         threadID = nil
         model = ""
-        timeline.clear()
         let token = generation
         busy = true
         status = "正在连接…"
@@ -192,13 +210,14 @@ public final class SessionStore: ObservableObject {
     }
 
     public func disconnect() {
+        if let threadID { sessionViews[threadID] = timeline }
+        if running { taskUncertain = true }
         generation = UUID()
         rpc?.close()
         rpc = nil
         dshPrompt?.cancel()
         dshPrompt = nil
         dsh = nil
-        sessionViews = [:]
         historyNotice = nil
         stopping = false
         connected = false
@@ -361,6 +380,7 @@ public final class SessionStore: ObservableObject {
                 self.rememberThread()
             }
             guard let id = self.threadID else { throw ClientError("请先新建会话。") }
+            self.taskUncertain = false
             self.running = true
             self.status = "正在提交…"
             do {
@@ -456,6 +476,7 @@ public final class SessionStore: ObservableObject {
             completedTurns.insert(id)
             for item in turn["items"].array { timeline.upsert(item) }
             if turnID == id || turnID == nil {
+                taskUncertain = false
                 running = false
                 turnID = nil
                 prompts.removeAll { $0.params["turnId"].string == id }
@@ -554,7 +575,7 @@ public final class SessionStore: ObservableObject {
         running = false
         stopping = false
         prompts = []
-        historyNotice = restored ? "上下文已恢复。DSH 不回放历史消息；这里只显示本客户端已接收的记录。" : nil
+        historyNotice = restored ? (taskUncertain ? "上下文已恢复；上次任务结果待确认，不会自动重发。" : "上下文已恢复。显示本地已保存记录，DSH 不回放历史消息。") : nil
         if !threads.contains(where: { $0.id == id }) {
             threads.insert(ThreadSummary(id: id, title: "会话 " + id.prefix(8) + (id.count > 12 ? "…" + id.suffix(4) : ""), directory: selectedProfile?.directory ?? ""), at: 0)
         }
@@ -572,6 +593,7 @@ public final class SessionStore: ObservableObject {
                 rememberThread()
             }
             guard let id = threadID else { throw ClientError("DSH 会话尚未建立。") }
+            taskUncertain = false
             running = true
             busy = false
             stopping = false
@@ -601,6 +623,7 @@ public final class SessionStore: ObservableObject {
         }
     }
     private func finishDSH() {
+        if connected { taskUncertain = false }
         running = false
         stopping = false
         prompts = []

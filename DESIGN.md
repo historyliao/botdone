@@ -39,7 +39,7 @@ ServerProfile 增加 backend、dshPath、dshProfile 和 lastDshSessionID。旧�
 
 可执行路径为绝对路径时，将其父目录加入远端 PATH，以支持 nvm 的 env node 启动脚本。主机、用户名、端口、profile 和路径均校验，远端命令参数使用 POSIX 单引号转义。
 
-存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 1` 标记完成初始化；建表、JSON 迁移及版本标记在同一事务内完成。后续全量配置保存也使用事务，失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。
+存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 2` 标记当前结构；建表、JSON 迁移及版本标记在同一事务内完成。配置以 upsert 和按 ID 删除事务更新，保留关联缓存；runtime_cache 保存每个 Bot 的会话视图、草稿、在线及结果待确认快照，app_state 保存选中项。v1 升级前写入 .v1-backup。后台串行执行器批量写缓存，退出前刷新，重启限并发恢复原在线 Bot。失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。
 
 ## Codex 生命周期
 

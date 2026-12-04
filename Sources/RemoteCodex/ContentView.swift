@@ -104,7 +104,7 @@ struct ContentView: View {
                     }
                 }.padding(.horizontal, 10)
             }.frame(maxHeight: min(CGFloat(max(bots.profiles.count, 1)) * 66 + 14, 210))
-            if store.selectedProfile != nil {
+            if bots.selectedID != nil {
                 HStack {
                     Button { editing = store.selectedProfile } label: { Image(systemName: "slider.horizontal.3") }.help("编辑 Bot")
                         .disabled(store.connected || store.busy || store.switching)

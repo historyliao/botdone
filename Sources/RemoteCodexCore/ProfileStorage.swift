@@ -79,6 +79,13 @@ public struct ProfileStorage: Sendable {
         defer { sqlite3_close(db) }
         guard result == SQLITE_OK else { throw failure(db) }
         sqlite3_busy_timeout(db, 5000)
+        try execute("PRAGMA foreign_keys = ON", db)
+        let schema = try prepare("PRAGMA user_version", db)
+        let schemaResult = sqlite3_step(schema)
+        let oldVersion = sqlite3_column_int(schema, 0)
+        sqlite3_finalize(schema)
+        guard schemaResult == SQLITE_ROW else { throw failure(db) }
+        if oldVersion == 1 { try backup(db) }
         try execute("BEGIN IMMEDIATE", db)
         do {
             let versionStatement = try prepare("PRAGMA user_version", db)
@@ -88,7 +95,7 @@ public struct ProfileStorage: Sendable {
                 guard sqlite3_step(versionStatement) == SQLITE_ROW else { throw failure(db) }
                 version = sqlite3_column_int(versionStatement, 0)
             }
-            guard version <= 1 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
+            guard version <= 2 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
             if version == 0 {
                 try execute("""
                     CREATE TABLE bots (
@@ -107,6 +114,11 @@ public struct ProfileStorage: Sendable {
                 }
                 try execute("PRAGMA user_version = 1", db)
             }
+            if version < 2 {
+                try execute("CREATE TABLE runtime_cache (bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE, payload TEXT NOT NULL)", db)
+                try execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)", db)
+                try execute("PRAGMA user_version = 2", db)
+            }
             let value = try action(db)
             try execute("COMMIT", db)
             return value
@@ -117,8 +129,20 @@ public struct ProfileStorage: Sendable {
     }
 
     private func replace(_ profiles: [ServerProfile], _ db: OpaquePointer) throws {
-        try execute("DELETE FROM bots", db)
-        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", db)
+        let ids = Set(profiles.map { $0.id.uuidString })
+        guard ids.count == profiles.count else { throw ClientError("Bot ID 重复，保存已取消。") }
+        let existing = try prepare("SELECT id FROM bots", db)
+        var removed: [String] = []
+        while sqlite3_step(existing) == SQLITE_ROW {
+            if let text = sqlite3_column_text(existing, 0) {
+                let id = String(cString: text)
+                if !ids.contains(id) { removed.append(id) }
+            }
+        }
+        sqlite3_finalize(existing)
+        for id in removed { try write("DELETE FROM bots WHERE id = ?", [id], db) }
+        try execute("UPDATE bots SET position = -position - 1", db)
+        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET position=excluded.position, name=excluded.name, host=excluded.host, user=excluded.user, port=excluded.port, identity_file=excluded.identity_file, codex_path=excluded.codex_path, directory=excluded.directory, backend=excluded.backend, dsh_path=excluded.dsh_path, dsh_profile=excluded.dsh_profile, last_thread_id=excluded.last_thread_id, last_dsh_session_id=excluded.last_dsh_session_id", db)
         defer { sqlite3_finalize(statement) }
         for (position, profile) in profiles.enumerated() {
             sqlite3_reset(statement)
@@ -135,6 +159,72 @@ public struct ProfileStorage: Sendable {
             }
             guard sqlite3_step(statement) == SQLITE_DONE else { throw failure(db) }
         }
+    }
+
+    public func saveSnapshot(_ snapshot: RuntimeSnapshot, botID: UUID) throws {
+        let payload = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
+        try withDatabase { db in
+            try write("INSERT INTO runtime_cache(bot_id, payload) VALUES (?, ?) ON CONFLICT(bot_id) DO UPDATE SET payload=excluded.payload", [botID.uuidString, payload], db)
+        }
+    }
+
+    public func loadSnapshot(_ botID: UUID) throws -> RuntimeSnapshot? {
+        try withDatabase { db in
+            let statement = try prepare("SELECT payload FROM runtime_cache WHERE bot_id = ?", db)
+            defer { sqlite3_finalize(statement) }
+            try bind([botID.uuidString], statement, db)
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return nil }
+            guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else { throw failure(db) }
+            return try JSONDecoder().decode(RuntimeSnapshot.self, from: Data(String(cString: value).utf8))
+        }
+    }
+
+    public func saveSelection(_ id: UUID?) throws {
+        try withDatabase { db in
+            try write("INSERT INTO app_state(key, value) VALUES ('selected_bot', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [id?.uuidString ?? ""], db)
+        }
+    }
+
+    public func loadSelection() throws -> UUID? {
+        try withDatabase { db in
+            let statement = try prepare("SELECT value FROM app_state WHERE key = 'selected_bot'", db)
+            defer { sqlite3_finalize(statement) }
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return nil }
+            guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else { throw failure(db) }
+            return UUID(uuidString: String(cString: value))
+        }
+    }
+
+    private func backup(_ db: OpaquePointer) throws {
+        let path = url.path + ".v1-backup"
+        if FileManager.default.fileExists(atPath: path) { return }
+        var destination: OpaquePointer?
+        guard sqlite3_open(path, &destination) == SQLITE_OK, let destination else {
+            if let destination { sqlite3_close(destination) }
+            throw ClientError("无法备份 Bot 数据库。")
+        }
+        defer { sqlite3_close(destination) }
+        guard let copy = sqlite3_backup_init(destination, "main", db, "main") else { throw failure(destination) }
+        let result = sqlite3_backup_step(copy, -1)
+        let finish = sqlite3_backup_finish(copy)
+        guard result == SQLITE_DONE, finish == SQLITE_OK else { throw failure(destination) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    }
+
+    private func bind(_ values: [String], _ statement: OpaquePointer, _ db: OpaquePointer) throws {
+        for (index, value) in values.enumerated() {
+            let result = value.withCString { sqlite3_bind_text(statement, Int32(index + 1), $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+            guard result == SQLITE_OK else { throw failure(db) }
+        }
+    }
+
+    private func write(_ sql: String, _ values: [String], _ db: OpaquePointer) throws {
+        let statement = try prepare(sql, db)
+        defer { sqlite3_finalize(statement) }
+        try bind(values, statement, db)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw failure(db) }
     }
 
     private func prepare(_ sql: String, _ db: OpaquePointer) throws -> OpaquePointer {

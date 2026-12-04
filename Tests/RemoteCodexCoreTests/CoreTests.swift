@@ -1,5 +1,6 @@
 import Foundation
 import RemoteCodexCore
+import CSQLite
 
 @MainActor
 final class FakeTransport: Transport {
@@ -881,6 +882,65 @@ struct MultiBotTests {
 }
 
 @MainActor
+struct RecoveryTests {
+    func testSnapshotsSurviveProfileUpdatesAndRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        var profile = ServerProfile()
+        profile.host = "server"; profile.directory = "/project"; profile.backend = .dsh
+        try storage.save([profile])
+        let runtime = SessionStore(profile: profile, storage: storage)
+        var timeline = Timeline()
+        timeline.delta(id: "message", kind: "agentMessage", text: "持久消息")
+        let snapshot = RuntimeSnapshot(activeSessionID: "saved", sessions: ["saved": timeline], wasConnected: true, taskUncertain: true, draft: "未发送草稿", model: "model")
+        try storage.saveSnapshot(snapshot, botID: profile.id)
+        try storage.saveSelection(profile.id)
+        profile.lastDshSessionID = "saved"
+        try storage.updateRecentSession(profile)
+        try storage.save([profile])
+        let saved = try requireValue(storage.loadSnapshot(profile.id))
+        runtime.restore(saved)
+        expectEqual(runtime.timeline.entries, timeline.entries)
+        expectTrue(runtime.taskUncertain)
+        expectFalse(runtime.running || runtime.connected)
+        expectEqual(runtime.draft, "未发送草稿")
+        let bots = BotsStore(storage: storage)
+        expectEqual(bots.selectedID, profile.id)
+        expectEqual(bots.active.timeline.entries, timeline.entries)
+        expectEqual(bots.active.draft, "未发送草稿")
+        await bots.flush()
+        expectEqual(try storage.loadSelection(), profile.id)
+        try storage.save([])
+        expectTrue(try storage.loadSnapshot(profile.id) == nil)
+    }
+    func testV1UpgradeBacksUpAndPreservesIdentity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("bots.sqlite")
+        let storage = ProfileStorage(url: url)
+        var profile = ServerProfile()
+        profile.host = "server"; profile.directory = "/project"
+        try storage.save([profile])
+        var db: OpaquePointer?
+        expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "DROP TABLE runtime_cache; DROP TABLE app_state; PRAGMA user_version=1", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        expectEqual(try storage.load(), [profile])
+        expectTrue(FileManager.default.fileExists(atPath: url.path + ".v1-backup"))
+        try storage.saveSelection(profile.id)
+        expectEqual(try storage.loadSelection(), profile.id)
+        var backup: OpaquePointer?
+        expectEqual(sqlite3_open(url.path + ".v1-backup", &backup), SQLITE_OK)
+        var statement: OpaquePointer?
+        expectEqual(sqlite3_prepare_v2(backup, "PRAGMA user_version", -1, &statement, nil), SQLITE_OK)
+        expectEqual(sqlite3_step(statement), SQLITE_ROW)
+        expectEqual(sqlite3_column_int(statement, 0), 1)
+        sqlite3_finalize(statement); sqlite3_close(backup)
+    }
+}
+
+@MainActor
 private enum Checks {
     static var failures: [String] = []
     static func record(_ message: String, file: String, line: Int) {
@@ -938,6 +998,8 @@ struct CoreChecks {
         let dsh = DshTests()
         let switching = ConnectionSwitchTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("SQLite snapshots, profile updates and restart", { try await RecoveryTests().testSnapshotsSurviveProfileUpdatesAndRestart() }),
+            ("SQLite v1 upgrade and backup", { try RecoveryTests().testV1UpgradeBacksUpAndPreservesIdentity() }),
             ("Independent Bot tasks, connections and approvals", { try await MultiBotTests().testIndependentConnectionsTasksAndApprovals() }),
             ("SQLite round trip, permissions and atomic rollback", { try ProfileStorageTests().testRoundTripOrderAndAtomicRollback() }),
             ("SQLite migration and no reimport after deletion", { try ProfileStorageTests().testLegacyMigrationAndEmptyDatabaseDoesNotReimport() }),

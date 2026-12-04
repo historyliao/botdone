@@ -34,6 +34,7 @@ struct BotsApp: App {
             BotsWorkspace(store: store)
                 .frame(minWidth: 1060, minHeight: 650)
                 .onAppear { delegate.store = store }
+                .task { await store.restoreOnline() }
         }
         .defaultSize(width: 1320, height: 850)
         .commands {

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct TimelineEntry: Identifiable, Equatable, Sendable {
+public struct TimelineEntry: Codable, Identifiable, Equatable, Sendable {
     public var id: String
     public var kind: String
     public var title: String
@@ -9,7 +9,7 @@ public struct TimelineEntry: Identifiable, Equatable, Sendable {
     public var isMessage: Bool { kind == "agentMessage" || kind == "userMessage" }
 }
 
-public struct Timeline: Sendable {
+public struct Timeline: Codable, Sendable {
     public private(set) var entries: [TimelineEntry] = []
     private var toolInputs: [String: String] = [:]
     private var toolOutputs: [String: String] = [:]
