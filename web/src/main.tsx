@@ -13,7 +13,7 @@ import {
   X,
   Cpu,
 } from "lucide-react";
-import { action, authenticate, request } from "./api";
+import { action, request } from "./api";
 import { initial, labels, State, Member, Project, Runtime } from "./types";
 import "./style.css";
 import { Conversation } from "./Conversation";
@@ -102,14 +102,8 @@ function App() {
         if (!disposed) timer = setTimeout(connect, 1500);
       };
     };
-    void authenticate()
-      .then(() => {
-        if (!disposed) {
-          void refresh();
-          connect();
-        }
-      })
-      .catch((e) => setError(String(e)));
+    void refresh();
+    connect();
     return () => {
       disposed = true;
       clearTimeout(timer);

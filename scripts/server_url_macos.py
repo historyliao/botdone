@@ -1,5 +1,4 @@
 #!/usr/bin/python3
-from pathlib import Path
-from install_server_macos import endpoint, ORIGIN
+from install_server_macos import ORIGIN
 
-print(ORIGIN + '/#token=' + endpoint(Path.home() / '.botdone/logs/server.stdout.log'))
+print(ORIGIN + '/')

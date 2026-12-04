@@ -1,5 +1,7 @@
 # BotDone 前后端与 Electron 架构
 
+> Server 用户认证已移除：浏览器和 Electron 直接连接，不需要 token/Cookie。回环监听及 Host/Origin 校验保留，执行节点认证不变。历史认证设计不再适用。
+
 > 当前约束以文末“独立客户端修订”为准：Electron 与 Server 独立部署和运行。前文的本机自动启动方案为上一阶段记录，已被替代。
 
 ## 目标与边界
@@ -95,3 +97,9 @@ botdone/
 两个 Go 程序共用根目录 module `github.com/historyliao/botdone`，通过 cmd 分别构建，不再使用 daemon 根目录代表不同职责。原 control 包改为 internal/server，执行节点实现为 internal/botdoned；两者不互相依赖。构建入口为 make server 与 make daemon-assets，产物名称及远端部署路径保持兼容。`.build/daemon/` 是执行节点构建资源目录，不是源码包。旧 Swift 核心检查的模拟 Agent 路径同步调整。
 
 目录重组验证：make server、make daemon-assets、make test-daemon、make test-daemon-integration 和 make test-legacy 通过；包括 12 项 Go race 测试、10 项 Python 集成测试、46 项 Swift 核心检查。测试目录统一为小写 tests/，避免 macOS/Linux 路径大小写不一致。该变更不修改业务逻辑、远端数据、协议或 Electron 产物。
+
+## 移除 Server 登录
+
+移除 /api/auth、业务 Cookie 校验、启动 token、Web 登录引导和 Electron 凭据输入。API/WS 直接访问，原有业务规则和 Agent 工具审批继续由后端执行；仅移除用户登录，不修改执行节点 WSS 身份或 SSH。安装器健康检查默认无认证，旧版升级时仅为核实任务状态兼容读取旧日志凭据。
+
+本轮验证：Go race 回归、TypeScript 检查、Web/双架构执行资源构建、桌面连接地址测试和 Electron 打包通过。已更新本机 launchd 安装；无 Cookie 请求 /api/state 返回 200，原有 3 名成员保留。实际 Electron 仅输入服务地址即可进入工作台、建立实时连接；跨来源写入/WS 与无效 Host 仍由后端拒绝。

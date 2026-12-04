@@ -15,12 +15,5 @@ export async function request<T>(path: string, body?: unknown): Promise<T> {
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
-export async function authenticate() {
-  const token = new URLSearchParams(location.hash.slice(1)).get("token");
-  if (token) {
-    history.replaceState(null, "", location.pathname);
-    await request("/api/auth", { token });
-  }
-}
 export const action = (body: unknown) =>
   request<{ result: unknown }>("/api/actions", body);

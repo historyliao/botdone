@@ -142,20 +142,17 @@ func TestEventReplayAndRestartSafety(t *testing.T) {
 		t.Fatal("restart replayed or confirmed an unknown task")
 	}
 }
-func TestHTTPAuthenticationOriginAndEvents(t *testing.T) {
+func TestHTTPWithoutLoginPreservesOriginHostAndEvents(t *testing.T) {
 	a := testApp(t)
-	h := &HTTP{App: a, Token: "secret"}
-	server := httptest.NewServer(h)
-	defer server.Close()
-	h.Origin = server.URL
-	call := func(method, path, body, origin string, cookie *http.Cookie) *http.Response {
+	h := &HTTP{App: a}
+	service := httptest.NewServer(h)
+	defer service.Close()
+	h.Origin = service.URL
+	call := func(method, path, body, origin string) *http.Response {
 		t.Helper()
-		req, _ := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+		req, _ := http.NewRequest(method, service.URL+path, strings.NewReader(body))
 		if origin != "" {
 			req.Header.Set("Origin", origin)
-		}
-		if cookie != nil {
-			req.AddCookie(cookie)
 		}
 		r, e := http.DefaultClient.Do(req)
 		if e != nil {
@@ -163,36 +160,41 @@ func TestHTTPAuthenticationOriginAndEvents(t *testing.T) {
 		}
 		return r
 	}
-	r := call("GET", "/api/state", "", "", nil)
+	r := call("GET", "/api/state", "", "")
 	r.Body.Close()
-	if r.StatusCode != 401 {
-		t.Fatal(r.StatusCode)
+	if r.StatusCode != 200 || len(r.Cookies()) != 0 {
+		t.Fatal("anonymous state request failed", r.StatusCode)
 	}
-	r = call("POST", "/api/auth", `{"token":"secret"}`, "https://evil.test", nil)
+	r = call("POST", "/api/auth", `{}`, service.URL)
+	r.Body.Close()
+	if r.StatusCode != 404 {
+		t.Fatal("login endpoint still exists")
+	}
+	m := testMember(t, a, "worker")
+	r = call("POST", "/api/actions", string(encoded(Action{Type: "draft", ID: m.ID, Text: "saved without login"})), service.URL)
+	r.Body.Close()
+	if r.StatusCode != 200 || a.Snapshot().Runtimes[m.ID].Draft != "saved without login" {
+		t.Fatal("anonymous mutation failed")
+	}
+	r = call("POST", "/api/actions", `{"type":"draft"}`, "https://evil.test")
 	r.Body.Close()
 	if r.StatusCode != 403 {
-		t.Fatal(r.StatusCode)
+		t.Fatal("cross-origin mutation accepted")
 	}
-	r = call("POST", "/api/auth", `{"token":"secret"}`, server.URL, nil)
-	r.Body.Close()
-	if r.StatusCode != 204 || len(r.Cookies()) != 1 || !r.Cookies()[0].HttpOnly {
-		t.Fatal("auth cookie missing")
+	req, _ := http.NewRequest("GET", service.URL+"/api/state", nil)
+	req.Host = "evil.test"
+	r, e := http.DefaultClient.Do(req)
+	if e != nil {
+		t.Fatal(e)
 	}
-	cookie := r.Cookies()[0]
-	r = call("POST", "/api/actions", `{"type":"draft","id":"unknown"}`, "https://evil.test", cookie)
 	r.Body.Close()
 	if r.StatusCode != 403 {
-		t.Fatal(r.StatusCode)
+		t.Fatal("invalid Host accepted")
 	}
-	r = call("GET", "/api/state", "", "", cookie)
-	r.Body.Close()
-	if r.StatusCode != 200 {
-		t.Fatal(r.StatusCode)
-	}
-	u, _ := url.Parse(server.URL)
+	u, _ := url.Parse(service.URL)
 	u.Scheme = "ws"
 	u.Path = "/api/events"
-	conn, _, e := websocket.DefaultDialer.Dial(u.String(), http.Header{"Origin": []string{server.URL}, "Cookie": []string{cookie.String()}})
+	conn, _, e := websocket.DefaultDialer.Dial(u.String(), http.Header{"Origin": []string{service.URL}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -202,7 +204,18 @@ func TestHTTPAuthenticationOriginAndEvents(t *testing.T) {
 	if e = conn.ReadJSON(&message); e != nil || message["type"] != "invalidate" {
 		t.Fatal(message, e)
 	}
+	denied, response, e := websocket.DefaultDialer.Dial(u.String(), http.Header{"Origin": []string{"https://evil.test"}})
+	if denied != nil {
+		denied.Close()
+	}
+	if response != nil {
+		response.Body.Close()
+	}
+	if e == nil {
+		t.Fatal("cross-origin websocket accepted")
+	}
 }
+
 func TestLegacyImportPreservesIDsHistoryAndSource(t *testing.T) {
 	dir := t.TempDir()
 	legacy := filepath.Join(dir, "legacy.sqlite")

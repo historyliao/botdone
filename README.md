@@ -23,7 +23,7 @@ BotDone 是支持 Codex 和 DeepSeek Harness（DSH ACP）的项目与 Agent 团�
 ## 使用
 
 1. 在 Server 所在机器配置 SSH 密钥、别名和 known_hosts；先手动 SSH 登录并核对主机指纹。远端 Linux 需具备用户 systemd、flock、sha256sum，并已安装和配置 Codex / DSH。
-2. 先独立启动 Server，再双击 `dist/botdone.app`，填写 Server 来源地址（HTTPS 或回环 HTTP）与启动输出中的访问凭据。Electron 加载该服务提供的 Web 工作台，不包含、启动或关闭 Server。关闭窗口隐藏到后台，退出只关闭客户端。应用菜单“连接 Server…”可切换服务。
+2. 先独立启动 Server，再双击 `dist/botdone.app`，填写 Server 来源地址（HTTPS 或回环 HTTP）。Electron 加载该服务提供的 Web 工作台，不包含、启动或关闭 Server。关闭窗口隐藏到后台，退出只关闭客户端。应用菜单“连接 Server…”可切换服务。
 3. 添加长期成员，选择 manager / worker、专业职责、执行引擎与 SSH 环境。通过 nvm 安装的 DSH 推荐填写绝对路径，例如 `/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh`。
 4. 创建项目，填写目标、验收条件、已存在的远端绝对目录，选择 manager 和同 SSH 环境中的 worker。项目概览可继续添加 worker。成员拥有独立的个人会话与项目运行身份。
 5. 在“团队对话”中与成员讨论，创建工作项并明确分派。Enter 发送，Shift+Enter 换行，⌘Enter 不发送。
@@ -48,7 +48,7 @@ make app
 make serve
 ```
 
-Web 版默认只监听 `127.0.0.1` 随机端口，终端输出启动 JSON，其中 `url` 是访问链接。页面通过 URL fragment 取得启动凭据，交换为 HttpOnly / SameSite Cookie 后移除 fragment；不要公开分享启动输出。
+Web 版默认只监听 `127.0.0.1` 随机端口，终端输出启动 JSON，其中 `url` 是访问链接。直接打开访问链接即可，不需要 token、Cookie 或登录。
 
 独立部署可在 Linux 执行 `make build daemon-assets`，然后：
 
@@ -146,7 +146,7 @@ LaunchAgent 位于 `~/Library/LaunchAgents/dev.botdone.server.plist`，登录启
 /usr/bin/python3 scripts/server_url_macos.py
 ```
 
-Electron 填入来源地址及链接中 `#token=` 后的凭据。启动日志包含凭据，权限为 0600，不应公开分享；服务每次重启凭据变化。安装器健康检查会验证当前凭据及 /api/state。
+Electron 只填写 Server 来源地址即可连接，不再需要访问凭据。安装器通过 /api/state 检查服务健康。
 
 ```bash
 launchctl print "gui/$(id -u)/dev.botdone.server"
@@ -156,4 +156,6 @@ launchctl bootout "gui/$(id -u)/dev.botdone.server"
 
 分别为查看状态、重启和停止；重启前先结束或核实活动任务。下次登录仍会按 plist 启动。安装器遇到活动任务/审批、未托管的数据库进程或端口占用时拒绝继续；更新时停止当前服务、备份数据库并替换程序资源，启动失败恢复原程序资源。再次安装会重启服务，请不要同时提交新任务。SSH 使用安装用户的 ~/.ssh/config，Agent socket 在安装时写入；系统 ssh-agent 的 socket 变化后可重新安装以刷新。
 
-安装验证：本机完成首次安装与重复安装；launchd 服务运行、Web 首页及认证 API 均正常。验证异常退出后自动重启，已有 3 名成员及 6 条业务记录保留，安装前快照 integrity_check 为 ok。安装期间未在远端执行机器部署或修改服务。
+安装验证：本机完成首次安装与重复安装；launchd 服务运行、Web 首页及 API 均正常。验证异常退出后自动重启，已有 3 名成员及 6 条业务记录保留，安装前快照 integrity_check 为 ok。安装期间未在远端执行机器部署或修改服务。
+
+当前 Server 不提供用户认证，仍只监听回环地址并校验 Host、写入 Origin 和 WebSocket Origin。远端 botdoned 的 WSS 身份校验及 SSH 认证保持原有协议。安装器仅在升级旧版服务时读取旧启动日志以核实活动状态，新 Server 不生成登录 token。

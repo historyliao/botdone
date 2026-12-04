@@ -1,11 +1,9 @@
 package server
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"github.com/gorilla/websocket"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,8 +13,8 @@ import (
 )
 
 type HTTP struct {
-	App           *App
-	Token, Origin string
+	App    *App
+	Origin string
 }
 
 func (h HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -29,28 +27,7 @@ func (h HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
 	validOrigin := r.Header.Get("Origin") == h.Origin
-	if r.URL.Path == "/api/auth" && r.Method == "POST" {
-		if !validOrigin {
-			http.Error(w, "Origin 不匹配", 403)
-			return
-		}
-		var v struct {
-			Token string `json:"token"`
-		}
-		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&v) != nil || subtle.ConstantTimeCompare([]byte(v.Token), []byte(h.Token)) != 1 {
-			http.Error(w, "登录凭据无效", 401)
-			return
-		}
-		http.SetCookie(w, &http.Cookie{Name: "botdone_session", Value: h.Token, Path: "/", HttpOnly: true, Secure: origin.Scheme == "https", SameSite: http.SameSiteStrictMode})
-		w.WriteHeader(204)
-		return
-	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		cookie, e := r.Cookie("botdone_session")
-		if e != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(h.Token)) != 1 {
-			http.Error(w, "请使用 Server 启动时提供的访问链接登录", 401)
-			return
-		}
 		if r.Method != "GET" && !validOrigin {
 			http.Error(w, "Origin 不匹配", 403)
 			return

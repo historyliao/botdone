@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import urllib.error
 
 LABEL = 'dev.botdone.server'
 ORIGIN = 'http://127.0.0.1:3088'
@@ -28,23 +29,26 @@ def launch(*args, check=True):
                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
-def endpoint(log):
-    if log.exists():
-        for line in reversed(log.read_text(errors='replace').splitlines()):
-            try:
-                value = json.loads(line)
-                if value.get('type') == 'ready' and value.get('origin') == ORIGIN:
-                    return value['url'].split('#token=', 1)[1]
-            except (ValueError, KeyError, IndexError):
-                pass
-    raise RuntimeError('找不到当前服务的启动凭据。')
-
-
 def state(log):
-    request = urllib.request.Request(ORIGIN + '/api/state',
-                                    headers={'Cookie': 'botdone_session=' + endpoint(log)})
-    with urllib.request.urlopen(request, timeout=3) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(ORIGIN + '/api/state', timeout=3) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code != 401:
+            raise
+    for line in reversed(log.read_text(errors='replace').splitlines()):
+        try:
+            value = json.loads(line)
+            token = value['url'].split('#token=', 1)[1]
+            if value.get('type') != 'ready' or value.get('origin') != ORIGIN:
+                continue
+        except (ValueError, KeyError, IndexError):
+            continue
+        request = urllib.request.Request(ORIGIN + '/api/state',
+                                        headers={'Cookie': 'botdone_session=' + token})
+        with urllib.request.urlopen(request, timeout=3) as response:
+            return json.load(response)
+    raise RuntimeError('旧服务状态无法核实，已取消升级。')
 
 
 def idle(log):
@@ -173,7 +177,7 @@ def install_locked(binary, web, resources):
                     return
                 except (OSError, RuntimeError, ValueError):
                     time.sleep(0.25)
-            raise RuntimeError('服务启动后未通过认证健康检查，请查看 ' + str(stderr))
+            raise RuntimeError('服务启动后未通过健康检查，请查看 ' + str(stderr))
         except Exception:
             launch('bootout', SERVICE, check=False)
             for name in reversed(swapped):

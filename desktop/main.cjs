@@ -49,7 +49,7 @@ async function configure() {
   });
   await setup.loadFile(path.join(__dirname, "connect.html"));
 }
-async function connect(origin, token) {
+async function connect(origin) {
   if (connecting) throw new Error("正在连接，请稍候。");
   connecting = true;
   try {
@@ -79,41 +79,8 @@ async function connect(origin, token) {
         origin + "/api/state",
         { signal: AbortSignal.timeout(15000), redirect: "error" },
       );
-      if (!response.ok && !token) throw new Error("请填写 Server 访问凭据。");
-      if (response.ok && !(await response.json()).members)
-        throw new Error("该地址没有提供 BotDone API。");
-      if (token) {
-        const auth = await pending.webContents.session.fetch(
-          origin + "/api/auth",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Origin: origin },
-            body: JSON.stringify({ token }),
-            redirect: "error",
-            signal: AbortSignal.timeout(15000),
-          },
-        );
-        if (!auth.ok) throw new Error("服务认证失败，请检查访问凭据。");
-        for (const cookie of auth.headers.getSetCookie()) {
-          const match = /^botdone_session=([^;]+)/.exec(cookie);
-          if (match)
-            await pending.webContents.session.cookies.set({
-              url: origin,
-              name: "botdone_session",
-              value: match[1],
-              httpOnly: true,
-              secure: origin.startsWith("https:"),
-              sameSite: "strict",
-              path: "/",
-            });
-        }
-      }
-      const verified = await pending.webContents.session.fetch(
-        origin + "/api/state",
-        { signal: AbortSignal.timeout(15000), redirect: "error" },
-      );
-      if (!verified.ok || !(await verified.json()).members)
-        throw new Error("无法读取 BotDone 工作台，请检查登录状态和服务地址。");
+      if (!response.ok || !(await response.json()).members)
+        throw new Error("该地址没有提供可用的 BotDone API。");
       await pending.loadURL(origin + "/");
       await fs.mkdir(app.getPath("userData"), { recursive: true });
       await fs.writeFile(configPath(), JSON.stringify({ origin }), {
@@ -193,13 +160,9 @@ else {
       }
     });
     ipcMain.handle("server-connect", async (event, value) => {
-      if (
-        !trusted(event) ||
-        typeof value?.origin !== "string" ||
-        typeof value?.token !== "string"
-      )
+      if (!trusted(event) || typeof value?.origin !== "string")
         throw new Error("无效请求");
-      await connect(serverOrigin(value.origin.trim()), value.token.trim());
+      await connect(serverOrigin(value.origin.trim()));
     });
     await configure();
   });

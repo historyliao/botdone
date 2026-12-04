@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -56,12 +54,7 @@ func run() error {
 	if *external != "" {
 		origin = *external
 	}
-	b := make([]byte, 32)
-	if _, e = rand.Read(b); e != nil {
-		return e
-	}
-	token := hex.EncodeToString(b)
-	handler := server.HTTP{App: a, Token: token, Origin: origin}
+	handler := server.HTTP{App: a, Origin: origin}
 	if e = handler.Validate(); e != nil {
 		return e
 	}
@@ -75,7 +68,7 @@ func run() error {
 		defer cancel()
 		server.Shutdown(shutdown)
 	}()
-	json.NewEncoder(os.Stdout).Encode(map[string]string{"type": "ready", "url": origin + "/#token=" + token, "origin": origin})
+	json.NewEncoder(os.Stdout).Encode(map[string]string{"type": "ready", "url": origin + "/", "origin": origin})
 	a.Restore()
 	e = server.Serve(listener)
 	if e == http.ErrServerClosed {
