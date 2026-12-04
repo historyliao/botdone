@@ -264,15 +264,23 @@ struct ContentView: View {
         }
     }
 
+    private func sendMessage() {
+        let runtime = store
+        let text = runtime.draft
+        guard runtime.connected, !runtime.locked,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        Task { if await runtime.send(text), runtime.draft == text { runtime.draft = "" } }
+    }
+
     private var composer: some View {
         VStack(spacing: 10) {
             HStack {
                 Toggle("跟随输出", isOn: $followOutput).toggleStyle(.checkbox).font(.caption2)
                 Spacer()
-                Text("⌘ Return 发送").font(.caption2).foregroundStyle(.tertiary)
+                Text("Enter 发送 · Shift+Enter 换行").font(.caption2).foregroundStyle(.tertiary)
             }
             HStack(alignment: .bottom, spacing: 12) {
-                TextEditor(text: $store.draft).font(.body).scrollContentBackground(.hidden)
+                MessageEditor(text: $store.draft, enabled: store.connected && !store.locked, send: sendMessage)
                     .frame(minHeight: 55, maxHeight: 110).padding(8)
                     .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
                     .disabled(!store.connected || store.locked)
@@ -286,12 +294,8 @@ struct ContentView: View {
                     Button { let runtime = store; Task { await runtime.stop() } } label: { Image(systemName: "stop.fill"); Text(store.stopping ? "停止中" : "停止") }
                         .disabled(store.busy || store.stopping)
                 } else {
-                    Button {
-                        let text = store.draft
-                        let runtime = store
-                        Task { if await runtime.send(text), runtime.draft == text { runtime.draft = "" } }
-                    } label: { Image(systemName: "arrow.up"); Text("发送") }
-                    .buttonStyle(.borderedProminent).tint(accent).keyboardShortcut(.return, modifiers: .command)
+                    Button(action: sendMessage) { Image(systemName: "arrow.up"); Text("发送") }
+                    .buttonStyle(.borderedProminent).tint(accent)
                     .disabled(!store.connected || store.locked || store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
