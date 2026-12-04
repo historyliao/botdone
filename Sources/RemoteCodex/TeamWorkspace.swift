@@ -251,6 +251,26 @@ private struct ProjectEditor: View {
     @State private var managerID: UUID?
     @State private var workers: Set<UUID> = []
     @State private var error: String?
+    @State private var memberDraft: ServerProfile?
+
+    private var managers: [ServerProfile] { team.members.profiles.filter { $0.identity.role == .manager } }
+    private var selectedManager: ServerProfile? { managerID.flatMap { team.member($0) } }
+    private func sameEnvironment(_ member: ServerProfile) -> Bool {
+        guard let manager = selectedManager else { return false }
+        return member.host == manager.host && member.user == manager.user && member.port == manager.port && member.identityFile == manager.identityFile
+    }
+    private var validation: String? {
+        if managers.isEmpty { return "团队中还没有 manager，请添加负责人或修改现有成员的组织角色。" }
+        if selectedManager?.identity.role != .manager { return "请选择一名 manager 作为负责人。" }
+        if [name, goal, acceptance].contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            return "请填写项目名称、任务目标和验收条件。"
+        }
+        if !directory.hasPrefix("/") || directory.contains("\n") || directory.contains("\0") { return "远端工作目录须为有效的绝对路径。" }
+        if team.members.profiles.contains(where: { workers.contains($0.id) && ($0.identity.role != .worker || !sameEnvironment($0)) }) {
+            return "请取消勾选与负责人 SSH 环境不同的成员。"
+        }
+        return nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -262,14 +282,31 @@ private struct ProjectEditor: View {
                 TextField("远端工作目录", text: $directory, prompt: Text("绝对路径，例如 /data/project"))
                 Picker("负责人", selection: $managerID) {
                     Text("选择 manager").tag(Optional<UUID>.none)
-                    ForEach(team.members.profiles.filter { $0.identity.role == .manager }) { Text("\($0.name) · \($0.host)").tag(Optional($0.id)) }
+                    ForEach(managers) { Text("\($0.name) · \($0.host)").tag(Optional($0.id)) }
+                }
+                HStack {
+                    Button("添加 manager") {
+                        var profile = ServerProfile()
+                        profile.identity.role = .manager
+                        memberDraft = profile
+                    }
+                    if !team.members.profiles.isEmpty {
+                        Menu("修改成员角色") {
+                            ForEach(team.members.profiles) { member in
+                                Button(member.name) { memberDraft = member }
+                                    .disabled(team.members.runtime(member.id).map { $0.connected || $0.locked } ?? true)
+                            }
+                        }
+                    }
                 }
                 Text("参与成员（worker）").font(.headline)
                 ForEach(team.members.profiles.filter { $0.identity.role == .worker }) { member in
-                    Toggle("\(member.name) · \(member.host)", isOn: Binding(get: { workers.contains(member.id) }, set: { if $0 { workers.insert(member.id) } else { workers.remove(member.id) } }))
+                    Toggle("\(member.name) · \(member.host)\(selectedManager != nil && !sameEnvironment(member) ? "（SSH 环境不同）" : "")", isOn: Binding(get: { workers.contains(member.id) }, set: { if $0 { workers.insert(member.id) } else { workers.remove(member.id) } }))
+                        .disabled(!workers.contains(member.id) && !sameEnvironment(member))
                 }
             }.textFieldStyle(.roundedBorder)
             Text("成员须与负责人使用同一 SSH 环境；项目会话独立于个人会话。共享目录执行串行。").font(.caption).foregroundStyle(.secondary)
+            if let validation { Text(validation).foregroundStyle(.secondary).font(.callout) }
             if let error { Text(error).foregroundStyle(.red) }
             HStack { Spacer(); Button("取消") { dismiss() }; Button("创建项目") {
                 do {
@@ -277,7 +314,17 @@ private struct ProjectEditor: View {
                     let id = try team.createProject(name: name, goal: goal, acceptance: acceptance, directory: directory, managerID: managerID, workers: workers)
                     created(id); dismiss()
                 } catch { self.error = error.localizedDescription }
-            }.buttonStyle(.borderedProminent) }
+            }.buttonStyle(.borderedProminent).disabled(validation != nil) }
         }.padding(24).frame(width: 610)
+        .onAppear { if managerID == nil && managers.count == 1 { managerID = managers[0].id } }
+        .sheet(item: $memberDraft) { draft in
+            ProfileEditor(profile: Binding(get: { memberDraft ?? draft }, set: { memberDraft = $0 }),
+                          isNew: team.member(draft.id) == nil, close: { memberDraft = nil }) { profile in
+                try team.members.saveProfile(profile)
+                if profile.identity.role == .manager { managerID = profile.id; workers.remove(profile.id) }
+                else if managerID == profile.id { managerID = nil }
+                error = nil
+            }
+        }
     }
 }
