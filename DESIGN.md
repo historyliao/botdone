@@ -37,7 +37,7 @@ Go botdoned：独立常驻、进程管理、事件日志、审批
 
 ## 配置兼容与身份
 
-项目品牌为 BotDone，GitHub 仓库为 `historyliao/botdone`。品牌定位为“An Organized Team of Autonomous Agents.”，主张“You Set Goals. We Get Things Done.”。当前 macOS 构建输出仍为 `dist/bots.app`，可执行文件为 Bots。为继续识别已有安装与连接，保留原 bundle identifier 和 Application Support/RemoteCodex 配置目录。
+项目品牌为 BotDone，GitHub 仓库为 `historyliao/botdone`。品牌定位为“An Organized Team of Autonomous Agents.”，主张“You Set Goals. We Get Things Done.”。macOS 应用名、窗口标题和可执行文件统一为 botdone，构建输出为 `dist/botdone.app`。为继续识别已有安装与连接，保留原 bundle identifier 和 Application Support/RemoteCodex 配置目录。
 
 ServerProfile 增加 backend、dshPath、dshProfile 和 lastDshSessionID。旧配置缺少新字段时，显式解码为 Codex，保留 codexPath 和 lastThreadID。后端、SSH 身份、工作目录、profile 或可执行路径变化时清理最近会话引用，避免恢复到不同配置空间。
 

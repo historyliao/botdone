@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "Bots",
+    name: "botdone",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "Bots", targets: ["Bots"])],
+    products: [.executable(name: "botdone", targets: ["botdone"])],
     targets: [
         .systemLibrary(name: "CSQLite"),
         .target(name: "RemoteCodexCore", dependencies: ["CSQLite"]),
-        .executableTarget(name: "Bots", dependencies: ["RemoteCodexCore"], path: "Sources/RemoteCodex"),
+        .executableTarget(name: "botdone", dependencies: ["RemoteCodexCore"], path: "Sources/RemoteCodex"),
         .executableTarget(name: "CoreChecks", dependencies: ["RemoteCodexCore"], path: "Tests/RemoteCodexCoreTests")
     ],
     swiftLanguageModes: [.v6]

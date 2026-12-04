@@ -17,7 +17,7 @@ struct TeamWorkspace: View {
     var body: some View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 12) {
-                Label("bots", systemImage: "person.3.sequence.fill").font(.title2.bold()).padding(.bottom, 12)
+                Label("botdone", systemImage: "person.3.sequence.fill").font(.title2.bold()).padding(.bottom, 12)
                 nav("工作台", "square.grid.2x2", .home)
                 nav("项目", "folder", .projects)
                 nav("成员", "person.2", .members)

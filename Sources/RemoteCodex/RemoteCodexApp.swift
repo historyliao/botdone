@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if terminating { return .terminateLater }
         if store?.hasActiveTasks == true {
             let alert = NSAlert()
-            alert.messageText = "退出 bots？"
+            alert.messageText = "退出 botdone？"
             alert.informativeText = "当前仍有任务或请求。退出只关闭客户端连接，远端服务继续管理任务。如需停止，请先返回并点击停止。"
             alert.addButton(withTitle: "返回")
             alert.addButton(withTitle: "退出")
@@ -26,11 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct BotsApp: App {
+struct BotdoneApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = TeamStore()
     var body: some Scene {
-        Window("bots", id: "main") {
+        Window("botdone", id: "main") {
             TeamWorkspace(team: store)
                 .frame(minWidth: 1060, minHeight: 650)
                 .onAppear { delegate.store = store }

@@ -1,14 +1,14 @@
 SWIFT ?= swift
-APP := dist/bots.app
+APP := dist/botdone.app
 CODEX ?= codex
 
 .PHONY: all build app test test-long check smoke smoke-dsh run clean test-daemon-integration install-daemon
 all: app
 build:
-	$(SWIFT) build -c release --product Bots
+	$(SWIFT) build -c release --product botdone
 app: build daemon-assets
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	cp .build/release/Bots "$(APP)/Contents/MacOS/Bots"
+	cp .build/release/botdone "$(APP)/Contents/MacOS/botdone"
 	cp scripts/Info.plist "$(APP)/Contents/Info.plist"
 	mkdir -p "$(APP)/Contents/Resources/botdoned"
 	cp .build/daemon/botdoned-linux-* .build/daemon/manifest.json scripts/install_botdoned.sh "$(APP)/Contents/Resources/botdoned/"

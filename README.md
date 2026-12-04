@@ -9,7 +9,7 @@ An Organized Team of Autonomous Agents.
 - Let them collaborate.
 - Get things done.
 
-仓库：[historyliao/botdone](https://github.com/historyliao/botdone)。BotDone 面向固定 Agent 团队的项目协作；当前版本由用户确认工作分派与验收。macOS 构建产物暂沿用 `dist/bots.app`，运行路径与现有数据目录见下文。
+仓库：[historyliao/botdone](https://github.com/historyliao/botdone)。BotDone 面向固定 Agent 团队的项目协作；当前版本由用户确认工作分派与验收。macOS 构建产物为 `dist/botdone.app`，运行路径与现有数据目录见下文。
 
 原生 macOS 多 Agent 团队工作台。固定成员使用 **Codex** 或 **DeepSeek Harness（DSH ACP）**，在远端项目目录中协作执行任务。
 
@@ -25,7 +25,7 @@ An Organized Team of Autonomous Agents.
 ## 使用
 
 1. 在远端安装 Codex 或 DSH，完成模型配置；botdoned 将在首次连接时按[部署说明](docs/persistent-connections-operations.md)自动安装、启动。Mac 终端先 SSH 登录并核对主机指纹，确保密钥认证可用。
-2. 运行 `make run` 或双击 `dist/bots.app`，在“成员”页添加 manager 和 worker，设置专业职责及执行配置。⌘N 添加成员。
+2. 运行 `make run` 或双击 `dist/botdone.app`，在“成员”页添加 manager 和 worker，设置专业职责及执行配置。⌘N 添加成员。
 3. 新建项目，填写名称、目标、验收条件与远端绝对工作目录，选择 manager 和同 SSH 环境的 worker。创建后也可在项目“成员”页添加已有 worker。
 4. 项目“概览”中点击“与负责人讨论计划”，连接成员后对话。Enter 发送、Shift+Enter 换行，⌘Enter 不发送。
 5. 根据确认的计划创建工作项，指定 worker 和验收要求，点击“分派执行”。执行结束进入待验收；检查输出后填写证据，通过或退回。
@@ -80,7 +80,7 @@ make test-long
 make smoke
 ```
 
-- `make app`：Release 构建、打包并 ad-hoc 签名，输出 `dist/bots.app`。
+- `make app`：Release 构建、打包并 ad-hoc 签名，输出 `dist/botdone.app`。
 - `make test`：核心检查，包含原 Codex 回归、旧配置迁移、ACP 信封、审批、取消、消息合并和恢复边界。无需 XCTest 或完整 Xcode。
 - `make test-long`：保持 ACP prompt 超过 30 秒，验证不会被管理请求超时误杀，约需 31 秒。
 - `make smoke`：临时 CODEX_HOME 中的真实本机 Codex 握手及列表检查，不调用模型。
@@ -133,7 +133,7 @@ Bot 配置及两个后端各自的最近会话 ID 保存在 SQLite 数据库 `~/
 
 ```text
 Sources/
-  RemoteCodex/              SwiftUI 工作台与应用生命周期（构建产品为 Bots）
+  RemoteCodex/              SwiftUI 工作台与应用生命周期（构建产品为 botdone）
   RemoteCodexCore/
     ServerProfile.swift     成员身份、后端类型、兼容与 SSH 参数
     Project.swift           项目、成员关系、工作项和活动模型
