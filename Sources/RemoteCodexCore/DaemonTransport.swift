@@ -1,7 +1,8 @@
 import Foundation
 
 @MainActor
-public final class SupervisorTransport: Transport {
+public final class DaemonTransport: Transport {
+    public var onStage: ((String) -> Void)?
     public var onData: ((Data) -> Void)?
     public var onDiagnostic: ((String) -> Void)?
     public var onExit: ((String) -> Void)?
@@ -9,6 +10,7 @@ public final class SupervisorTransport: Transport {
     public private(set) var runID: String?
     public private(set) var sequence = 0
     private let profile: ServerProfile
+    private let channel: any Transport
     private let rpc: RPCClient
     private var attachment: Task<JSON, Error>?
     private var parser = JSONLines()
@@ -21,7 +23,9 @@ public final class SupervisorTransport: Transport {
 
     public init(profile: ServerProfile, transport: (any Transport)? = nil) throws {
         self.profile = profile
-        self.rpc = RPCClient(transport: try transport ?? ProcessTransport(arguments: profile.sshArguments()), jsonRPC2: true)
+        let channel = transport ?? DaemonWebSocketTransport(profile: profile)
+        self.channel = channel
+        self.rpc = RPCClient(transport: channel, jsonRPC2: true)
     }
 
     public func restoreCursor(runID: String?, sequence: Int, taskUncertain: Bool = false) {
@@ -31,9 +35,10 @@ public final class SupervisorTransport: Transport {
     }
 
     public func start() throws {
+        if let connection = channel as? DaemonWebSocketTransport { connection.onStage = { [weak self] stage in self?.onStage?(stage) } }
         rpc.onDiagnostic = { [weak self] in self?.onDiagnostic?($0) }
         rpc.onDisconnect = { [weak self] message in
-            self?.onExit?("远端常驻服务连接已断开：" + message + "\n请确认服务器已安装并启动 bots-supervisor，且脚本路径正确。")
+            self?.onExit?("botdoned 连接已断开：" + message + "\n安装或启动失败时请检查 SSH 管理诊断。")
         }
         rpc.onNotification = { [weak self] method, params in self?.receive(method, params) }
         try rpc.start()
@@ -44,7 +49,7 @@ public final class SupervisorTransport: Transport {
                 "taskUncertain": .bool(previousTaskUncertain),
                 "spec": .object(["backend": .string(profile.backend.rawValue), "executable": .string(profile.executablePath),
                                  "cwd": .string(profile.directory), "profile": .string(profile.dshProfile)])
-            ]))
+            ]), timeout: 180)
             guard let lease = result["lease"].string else { throw ClientError("此 Bot 已由其他客户端控制，请先断开另一客户端。") }
             self.lease = lease
             snapshot = result["snapshot"]
@@ -66,7 +71,7 @@ public final class SupervisorTransport: Transport {
     }
 
     public func write(_ data: Data) throws {
-        guard !closed else { throw ClientError("Supervisor 连接已关闭。") }
+        guard !closed else { throw ClientError("botdoned 连接已关闭。") }
         for message in try parser.append(data) {
             let id = message["id"]
             Task { [weak self] in

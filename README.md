@@ -24,7 +24,7 @@ An Organized Team of Autonomous Agents.
 
 ## 使用
 
-1. 在远端安装 Codex 或 DSH，完成模型配置，并按[部署说明](docs/persistent-connections-operations.md)安装、启动 bots-supervisor。Mac 终端先 SSH 登录并核对主机指纹，确保密钥认证可用。
+1. 在远端安装 Codex 或 DSH，完成模型配置；botdoned 将在首次连接时按[部署说明](docs/persistent-connections-operations.md)自动安装、启动。Mac 终端先 SSH 登录并核对主机指纹，确保密钥认证可用。
 2. 运行 `make run` 或双击 `dist/bots.app`，在“成员”页添加 manager 和 worker，设置专业职责及执行配置。⌘N 添加成员。
 3. 新建项目，填写名称、目标、验收条件与远端绝对工作目录，选择 manager 和同 SSH 环境的 worker。创建后也可在项目“成员”页添加已有 worker。
 4. 项目“概览”中点击“与负责人讨论计划”，连接成员后对话。Enter 发送、Shift+Enter 换行，⌘Enter 不发送。
@@ -33,7 +33,7 @@ An Organized Team of Autonomous Agents.
 
 manager 提供项目规划和验收建议；第一版分派及验收由用户明确操作，不自动把自然语言计划当成系统派单。失败/中断显示结果待确认，不自动重发任务。后台审批在工作台和项目成员状态中提示，进入对应对话处理。个人对话可刷新/切换后端历史会话；项目固定使用成员的项目会话。
 
-已有 Bot 升级后保留 ID、连接配置与个人会话，默认角色为 worker；断开后可编辑为 manager。数据库结构为 v5，升级前保留备份；所有旧成员统一改为常驻连接，保留原身份、配置与最近会话。角色不改变远端沙箱和审批权限。
+已有 Bot 升级后保留 ID、连接配置与个人会话，默认角色为 worker；断开后可编辑为 manager。数据库结构为 v6，升级前保留备份；所有旧成员统一改为常驻连接，保留原身份、配置与最近会话。角色不改变远端沙箱和审批权限。
 
 推荐在 `~/.ssh/config` 配置别名：
 
@@ -72,7 +72,7 @@ DSH 长任务不使用管理请求的 30 秒超时；任务进行中仍可处理
 
 ## 构建与验证
 
-需要 macOS 14+、Swift 6 工具链和 Command Line Tools；无第三方包依赖。所有构建与检查通过 make：
+需要 macOS 14+、Swift 6、Command Line Tools 和 Go 1.23+。Swift 客户端无第三方包依赖；botdoned 使用 gorilla/websocket 和纯 Go SQLite。所有构建与检查通过 make：
 
 ```sh
 make check
@@ -84,9 +84,10 @@ make smoke
 - `make test`：核心检查，包含原 Codex 回归、旧配置迁移、ACP 信封、审批、取消、消息合并和恢复边界。无需 XCTest 或完整 Xcode。
 - `make test-long`：保持 ACP prompt 超过 30 秒，验证不会被管理请求超时误杀，约需 31 秒。
 - `make smoke`：临时 CODEX_HOME 中的真实本机 Codex 握手及列表检查，不调用模型。
-- `make check`：核心检查、Supervisor 集成测试与 Release .app 构建。
-- `make test-supervisor`：本地 Unix Socket、代理及常驻后端生命周期测试，不调用模型。
-- `make install-supervisor`：在远端 Linux 仓库副本中显式安装并启动用户服务。
+- `make check`：Swift 核心检查、botdoned 集成测试、Go race 检查与 Release .app 构建。
+- `make test-daemon-integration`：真实 WSS/常驻任务与自动安装流程检查，不调用模型。
+- `make test-daemon`：Go 并发 race 检查。
+- `make install-daemon`：Linux 开发环境使用同一自动安装器部署本机构建。普通成员连接无需手动安装。
 - `make run`：构建并打开程序。
 
 可显式运行真实远端 DSH 检查：
@@ -116,6 +117,7 @@ make smoke-dsh DSH_HOST=anvildev DSH_PATH=/data/lyy/.nvm/versions/node/v24.21.0/
 - [当前客户端架构](DESIGN.md)
 - [Bot 持久连接与重启恢复方案](docs/persistent-connections-design.md)
 - [持久连接使用与远端服务部署](docs/persistent-connections-operations.md)
+- [botdoned 自动部署设计](docs/botdoned-deployment-design.md)
 
 JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、空行或中间的真实换行。
 
@@ -123,7 +125,7 @@ JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、�
 
 Bot 配置及两个后端各自的最近会话 ID 保存在 SQLite 数据库 `~/Library/Application Support/RemoteCodex/bots.sqlite`。首次打开新版时，自动从同目录的 `servers.json` 事务迁移，保留 Bot ID、顺序和最近会话；原 JSON 不修改，作为迁移前备份。迁移成功后只读写数据库，即使删空 Bot 也不会重新导入旧数据。迁移失败时显示错误并回滚，可修复原 JSON 后重试。数据库文件权限为 0600，不保存私钥内容、密码或模型凭据。实际对话上下文仍保存在远端，本地同时保存已见消息、工具记录、输入草稿、最近选中 Bot 及退出前的连接状态。正常退出会提交缓存，重启后恢复页面，并限并发重连此前在线的 Bot；旧任务未确认时显示“结果待确认”，不会自动重发。流式缓存最多有约 150ms 的未提交窗口，崩溃可能丢失该尾批。
 
-所有 Bot 统一使用远端常驻服务：Mac → SSH → proxy → Unix Socket → Supervisor → Codex / DSH。直接连接后端的模式已删除；未部署服务时连接会报错，不自动安装或回退。Mac 暂离/退出只关闭订阅，Supervisor 持有后端继续运行并记录事件。重连不自动重发未确认任务，切换 Bot 不关闭旧连接。部署、升级与边界见上述使用指南。
+所有成员由 `~/.botdone/botdoned` 管理，首次连接自动通过 SSH 检查并部署；程序只保留最新版，不使用 releases/current。数据经 WSS（可直连或通过 SSH 隧道），独立 proxy 已删除。Mac 暂离/退出只关闭订阅，botdoned 持有后端继续运行并记录事件。重连不自动重发未确认任务，升级遇忙时延后。
 
 单条输入限 256 KB，单条协议消息限 16 MB；界面截断超长输出，远端记录不因显示截断而被删除。
 

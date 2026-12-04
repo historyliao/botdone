@@ -5,7 +5,7 @@ import Darwin
 public struct ProfileStorage: Sendable {
     public let url: URL
     private let legacyURL: URL
-    private static let columns = "id, position, name, host, user, port, identity_file, codex_path, directory, backend, dsh_path, dsh_profile, last_thread_id, last_dsh_session_id, persistent, supervisor_path, configuration_revision, metadata"
+    private static let columns = "id, position, name, host, user, port, identity_file, codex_path, directory, backend, dsh_path, dsh_profile, last_thread_id, last_dsh_session_id, persistent, supervisor_path, configuration_revision, metadata, daemon_url"
 
     public init(url: URL? = nil, legacyURL: URL? = nil) {
         self.url = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -48,7 +48,8 @@ public struct ProfileStorage: Sendable {
             profile.lastThreadID = value(12)
             profile.lastDshSessionID = value(13)
             profile.configurationRevision = Int(value(16) ?? "1") ?? 1
-            profile.supervisorPath = value(15) ?? "~/.local/lib/bots/bots_supervisor.py"
+            profile.supervisorPath = "~/.botdone/botdoned"
+            profile.daemonURL = value(18) ?? ""
             if let metadata = value(17) {
                 profile.identity = try JSONDecoder().decode(MemberIdentity.self, from: Data(metadata.utf8))
             }
@@ -95,7 +96,7 @@ public struct ProfileStorage: Sendable {
         let oldVersion = sqlite3_column_int(schema, 0)
         sqlite3_finalize(schema)
         guard schemaResult == SQLITE_ROW else { throw failure(db) }
-        if (1..<5).contains(oldVersion) { try backup(db, version: oldVersion) }
+        if (1..<6).contains(oldVersion) { try backup(db, version: oldVersion) }
         try execute("BEGIN IMMEDIATE", db)
         do {
             let versionStatement = try prepare("PRAGMA user_version", db)
@@ -105,7 +106,7 @@ public struct ProfileStorage: Sendable {
                 guard sqlite3_step(versionStatement) == SQLITE_ROW else { throw failure(db) }
                 version = sqlite3_column_int(versionStatement, 0)
             }
-            guard version <= 5 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
+            guard version <= 6 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
             if version == 0 {
                 try execute("""
                     CREATE TABLE bots (
@@ -140,6 +141,11 @@ public struct ProfileStorage: Sendable {
                 try execute("UPDATE bots SET persistent = 1", db)
                 try execute("PRAGMA user_version = 5", db)
             }
+            if version < 6 {
+                try execute("ALTER TABLE bots ADD COLUMN daemon_url TEXT NOT NULL DEFAULT ''", db)
+                try execute("UPDATE bots SET supervisor_path = '~/.botdone/botdoned'", db)
+                try execute("PRAGMA user_version = 6", db)
+            }
             if version == 0, FileManager.default.fileExists(atPath: legacyURL.path) {
                 let profiles = try JSONDecoder().decode([ServerProfile].self, from: Data(contentsOf: legacyURL))
                 try replace(profiles, db)
@@ -167,14 +173,14 @@ public struct ProfileStorage: Sendable {
         sqlite3_finalize(existing)
         for id in removed { try write("DELETE FROM bots WHERE id = ?", [id], db) }
         try execute("UPDATE bots SET position = -position - 1", db)
-        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET position=excluded.position, name=excluded.name, host=excluded.host, user=excluded.user, port=excluded.port, identity_file=excluded.identity_file, codex_path=excluded.codex_path, directory=excluded.directory, backend=excluded.backend, dsh_path=excluded.dsh_path, dsh_profile=excluded.dsh_profile, last_thread_id=excluded.last_thread_id, last_dsh_session_id=excluded.last_dsh_session_id, persistent=excluded.persistent, supervisor_path=excluded.supervisor_path, configuration_revision=excluded.configuration_revision, metadata=excluded.metadata", db)
+        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET position=excluded.position, name=excluded.name, host=excluded.host, user=excluded.user, port=excluded.port, identity_file=excluded.identity_file, codex_path=excluded.codex_path, directory=excluded.directory, backend=excluded.backend, dsh_path=excluded.dsh_path, dsh_profile=excluded.dsh_profile, last_thread_id=excluded.last_thread_id, last_dsh_session_id=excluded.last_dsh_session_id, persistent=excluded.persistent, supervisor_path=excluded.supervisor_path, configuration_revision=excluded.configuration_revision, metadata=excluded.metadata, daemon_url=excluded.daemon_url", db)
         defer { sqlite3_finalize(statement) }
         for (position, profile) in profiles.enumerated() {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
             let values: [String?] = [profile.id.uuidString, String(position), profile.name, profile.host,
                 profile.user, profile.port, profile.identityFile, profile.codexPath, profile.directory,
-                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID, "1", profile.supervisorPath, String(profile.configurationRevision), String(decoding: try JSONEncoder().encode(profile.identity), as: UTF8.self)]
+                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID, "1", profile.supervisorPath, String(profile.configurationRevision), String(decoding: try JSONEncoder().encode(profile.identity), as: UTF8.self), profile.daemonURL]
             for (index, value) in values.enumerated() {
                 let result: Int32
                 if let value {

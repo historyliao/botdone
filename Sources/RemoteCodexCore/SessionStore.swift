@@ -30,7 +30,7 @@ public final class SessionStore: ObservableObject {
     private var generation = UUID()
     private var remoteStopped = false
     public var requiresRemoteStop: Bool { !remoteStopped && (supervisorRunID != nil || supervisor != nil) }
-    private var supervisor: SupervisorTransport?
+    private var supervisor: DaemonTransport?
     private var supervisorRunID: String?
     private var supervisorSequence = 0
     private var reconnectTask: Task<Void, Never>?
@@ -51,7 +51,7 @@ public final class SessionStore: ObservableObject {
     public init(storage: ProfileStorage = ProfileStorage(), makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
         self.makeTransport = makeTransport ?? { profile in
-            try SupervisorTransport(profile: profile)
+            try DaemonTransport(profile: profile)
         }
         do { profiles = try storage.load(); selectedID = profiles.first?.id }
         catch { errorMessage = "配置读取失败：\(error.localizedDescription)" }
@@ -60,7 +60,7 @@ public final class SessionStore: ObservableObject {
     public init(profile: ServerProfile, storage: ProfileStorage, makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
         self.makeTransport = makeTransport ?? { profile in
-            try SupervisorTransport(profile: profile)
+            try DaemonTransport(profile: profile)
         }
         profiles = [profile]
         selectedID = profile.id
@@ -187,7 +187,11 @@ public final class SessionStore: ObservableObject {
         do {
             try profile.validate()
             let transport = try makeTransport(profile)
-            supervisor = transport as? SupervisorTransport
+            supervisor = transport as? DaemonTransport
+            supervisor?.onStage = { [weak self] stage in
+                guard let self, self.generation == token, !self.connected else { return }
+                self.status = stage
+            }
             supervisor?.restoreCursor(runID: supervisorRunID, sequence: supervisorSequence, taskUncertain: taskUncertain)
             let client = RPCClient(transport: transport, jsonRPC2: profile.backend == .dsh)
             if profile.backend == .dsh { dsh = DshACPClient(rpc: client) }
@@ -219,8 +223,8 @@ public final class SessionStore: ObservableObject {
                 diagnostics += "后端：" + agent + "\n"
             } else {
                 let initialized = try await client.request("initialize", .object([
-                    "clientInfo": .object(["name": .string("bots_macos"), "title": .string("bots"), "version": .string("0.5.0")])
-                ]))
+                    "clientInfo": .object(["name": .string("bots_macos"), "title": .string("bots"), "version": .string("0.6.0")])
+                ]), timeout: 180)
                 try check(token)
                 try client.notify("initialized")
                 if let agent = initialized["userAgent"].string { diagnostics += "后端：" + agent + "\n" }

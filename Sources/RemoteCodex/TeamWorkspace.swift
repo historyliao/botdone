@@ -10,6 +10,9 @@ struct TeamWorkspace: View {
     @State private var route: WorkspaceRoute = .home
     @State private var memberDraft: ServerProfile?
     @State private var creatingProject = false
+    @State private var managedMember: UUID?
+    @State private var managementOutput = ""
+    @State private var managing = false
 
     var body: some View {
         NavigationSplitView {
@@ -60,6 +63,16 @@ struct TeamWorkspace: View {
         }
     }
 
+    private func manage(_ action: String) {
+        guard let id = managedMember, let member = team.member(id) else { return }
+        managing = true
+        Task {
+            defer { managing = false }
+            do { managementOutput = try await BotdonedDeployment.shared.manage(member, action: action) }
+            catch { managementOutput = error.localizedDescription }
+        }
+    }
+
     private func nav(_ title: String, _ symbol: String, _ destination: WorkspaceRoute) -> some View {
         Button { route = destination } label: {
             Label(title, systemImage: symbol).frame(maxWidth: .infinity, alignment: .leading).padding(9)
@@ -80,7 +93,18 @@ struct TeamWorkspace: View {
                     Text("~/Library/Application Support/RemoteCodex/bots.sqlite").textSelection(.enabled)
                     Text("成员、项目、工作项、消息与草稿保存在 SQLite。服务器模型凭据和私钥内容不保存在这里。")
                     Text("远端常驻执行").font(.headline)
-                    Text("所有成员统一通过远端常驻服务运行。需先在服务器部署 bots-supervisor；暂离或退出后任务继续，权限申请不会自动放行。")
+                    Text("所有成员统一通过 botdoned 运行。连接时自动通过 SSH 安装和启动 ~/.botdone/botdoned；暂离或退出后任务继续，权限申请不会自动放行。")
+                    Picker("管理服务器（按成员配置）", selection: $managedMember) {
+                        Text("选择成员环境").tag(Optional<UUID>.none)
+                        ForEach(team.members.profiles) { Text("\($0.name) · \($0.host)").tag(Optional($0.id)) }
+                    }
+                    HStack {
+                        Button("服务状态") { manage("status") }
+                        Button("查看日志") { manage("logs") }
+                        Button("空闲重启") { manage("restart") }
+                    }.disabled(managing || managedMember == nil)
+                    if managing { ProgressView("正在通过 SSH 管理 botdoned…") }
+                    if !managementOutput.isEmpty { Text(managementOutput).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
                     Link("查看部署说明", destination: URL(string: "https://github.com/historyliao/bots/blob/main/docs/persistent-connections-operations.md")!)
                     Text("协作边界").font(.headline)
                     Text("同一成员一次执行一项工作；同项目共享目录串行执行。项目参与配置与个人会话隔离。第一版由用户确认分派和验收，manager 提供规划建议。")

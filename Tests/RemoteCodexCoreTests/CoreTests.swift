@@ -62,8 +62,7 @@ struct FramingTests {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         shell.waitUntilExit()
         expectEqual(String(decoding: data, as: UTF8.self), profile.directory)
-        expectTrue(command.contains("exec python3 "))
-        expectTrue(command.hasSuffix(" proxy"))
+        expectEqual(command, "true")
         expectFalse(command.contains("app-server"))
         profile.host = "-oProxyCommand=touch /tmp/injected"
         expectThrows(try profile.sshArguments())
@@ -74,25 +73,18 @@ struct FramingTests {
         profile.directory = "~/project"
         expectThrows(try profile.validate())
     }
-    func testProxyLauncherWithQuotedPath() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("proxy test ' " + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let script = root.appendingPathComponent("supervisor.py")
-        try Data("import sys; print(sys.argv[1])\n".utf8).write(to: script)
+    func testManagementCommandAndDirectURLValidation() throws {
         var profile = ServerProfile()
-        profile.host = "server"; profile.directory = "/project"; profile.supervisorPath = script.path
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", try requireValue(profile.sshArguments().last)]
-        let pipe = Pipe(); process.standardOutput = pipe
-        try process.run()
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        expectEqual(process.terminationStatus, 0)
-        expectEqual(output, "proxy\n")
-        profile.supervisorPath = "bad\npath"
-        expectThrows(try profile.sshArguments())
+        profile.host = "server"; profile.directory = "/project"
+        let args = try profile.sshArguments(command: "uname -s; uname -m")
+        expectEqual(args.last, "uname -s; uname -m")
+        expectTrue(args.contains("StrictHostKeyChecking=yes"))
+        profile.daemonURL = "http://unsafe/ws"
+        expectThrows(try profile.validate())
+        profile.daemonURL = "wss://private-host:9443/ws"
+        try profile.validate()
+        profile.daemonURL = "wss://user:password@private-host/ws"
+        expectThrows(try profile.validate())
     }
 
     func testTimelineFinalItemsReplaceDeltasWithoutDuplicates() {
@@ -488,8 +480,7 @@ struct DshTests {
         profile.lastDshSessionID = "dsh-session"
         expectEqual(profile.recentSessionID, "dsh-session")
         let command = try requireValue(profile.sshArguments().last)
-        expectTrue(command.contains("exec python3 "))
-        expectTrue(command.hasSuffix(" proxy"))
+        expectEqual(command, "true")
         expectFalse(command.contains("/opt/My Node/dsh"))
         expectFalse(command.contains("app-server"))
         profile.dshProfile = "acp; touch /tmp/injected"
@@ -939,7 +930,7 @@ struct RecoveryTests {
         try storage.saveSnapshot(runtime.snapshot(), botID: profile.id)
         var db: OpaquePointer?
         expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; ALTER TABLE bots DROP COLUMN metadata; DROP TABLE project_records; PRAGMA user_version=2", nil, nil, nil), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; ALTER TABLE bots DROP COLUMN metadata; ALTER TABLE bots DROP COLUMN daemon_url; DROP TABLE project_records; PRAGMA user_version=2", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         expectEqual(try storage.load(), [profile])
         expectEqual(try storage.loadSnapshot(profile.id)?.draft, "v2 cached draft")
@@ -955,7 +946,7 @@ struct RecoveryTests {
         try storage.save([profile])
         var db: OpaquePointer?
         expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        expectEqual(sqlite3_exec(db, "DROP TABLE runtime_cache; DROP TABLE app_state; ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; ALTER TABLE bots DROP COLUMN metadata; DROP TABLE project_records; PRAGMA user_version=1", nil, nil, nil), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "DROP TABLE runtime_cache; DROP TABLE app_state; ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; ALTER TABLE bots DROP COLUMN metadata; ALTER TABLE bots DROP COLUMN daemon_url; DROP TABLE project_records; PRAGMA user_version=1", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         expectEqual(try storage.load(), [profile])
         expectTrue(FileManager.default.fileExists(atPath: url.path + ".v1-backup"))
@@ -980,15 +971,15 @@ struct SupervisorIntegrationTests {
     private func verify(_ kind: AgentKind) async throws {
         let root = URL(fileURLWithPath: "/tmp/bots-" + UUID().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let script = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("supervisor/bots_supervisor.py").path
-        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("supervisor/fixtures/acp_backend.py")
+        let binary = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/daemon/botdoned-host").path
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("daemon/testdata/acp_backend.py")
         let executable = root.appendingPathComponent("backend")
         try FileManager.default.copyItem(at: fixture, to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let socket = root.appendingPathComponent("socket").path
+        let state = root.appendingPathComponent("state")
         let service = Process()
-        service.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        service.arguments = ["python3", script, "serve", "--socket", socket, "--state", root.appendingPathComponent("state").path]
+        service.executableURL = URL(fileURLWithPath: binary)
+        service.arguments = ["--root", state.path, "serve"]
         let diagnostics = Pipe()
         service.standardError = diagnostics
         try service.run()
@@ -997,7 +988,7 @@ struct SupervisorIntegrationTests {
             try? FileManager.default.removeItem(at: root)
         }
         for _ in 0..<200 {
-            if FileManager.default.fileExists(atPath: socket) { break }
+            if FileManager.default.fileExists(atPath: state.appendingPathComponent("run/endpoint.json").path) { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         expectTrue(service.isRunning)
@@ -1006,8 +997,28 @@ struct SupervisorIntegrationTests {
         profile.host = "server"; profile.directory = root.path; profile.backend = kind
         profile.dshPath = executable.path; profile.codexPath = executable.path
         try storage.save([profile])
+        let inspect = Process()
+        inspect.executableURL = URL(fileURLWithPath: binary); inspect.arguments = ["--root", state.path, "inspect"]
+        let output = Pipe(); inspect.standardOutput = output
+        try inspect.run()
+        let endpointData = output.fileHandleForReading.readDataToEndOfFile(); inspect.waitUntilExit()
+        expectEqual(inspect.terminationStatus, 0)
+        let endpoint = try JSONDecoder().decode(BotdonedEndpoint.self, from: endpointData)
+        if kind == .dsh {
+            let untrustedEndpoint = BotdonedEndpoint(url: endpoint.url, token: endpoint.token, certificate: Data("wrong certificate".utf8).base64EncodedString())
+            let untrusted = RPCClient(transport: DaemonWebSocketTransport(endpoint: untrustedEndpoint), jsonRPC2: true)
+            try untrusted.start()
+            do {
+                _ = try await untrusted.request("bots/attach", .object([
+                    "version": .number(1), "botId": .string(UUID().uuidString),
+                    "spec": .object(["backend": .string("dsh"), "cwd": .string(root.path), "executable": .string(executable.path), "profile": .string("acp")])
+                ]), timeout: 3)
+                fail("An untrusted botdoned certificate was accepted")
+            } catch {}
+            untrusted.close()
+        }
         let factory: (ServerProfile) throws -> any Transport = { profile in
-            try SupervisorTransport(profile: profile, transport: ProcessTransport(executable: "/usr/bin/env", arguments: ["python3", script, "proxy", "--socket", socket]))
+            try DaemonTransport(profile: profile, transport: DaemonWebSocketTransport(endpoint: endpoint))
         }
         let first = SessionStore(profile: profile, storage: storage, makeTransport: factory)
         await first.connect()
@@ -1184,10 +1195,10 @@ struct ProjectTests {
         var legacy = json; legacy["persistent"] = false
         let decoded = try JSONDecoder().decode(ServerProfile.self, from: JSONSerialization.data(withJSONObject: legacy))
         expectEqual(decoded, profile)
-        expectTrue(try requireValue(decoded.sshArguments().last).hasSuffix(" proxy"))
+        expectEqual(try decoded.sshArguments().last, "true")
         var db: OpaquePointer?
         expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        expectEqual(sqlite3_exec(db, "UPDATE bots SET persistent=0; PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN daemon_url; UPDATE bots SET persistent=0; PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         expectEqual(try storage.load(), [profile])
         expectTrue(FileManager.default.fileExists(atPath: url.path + ".v4-backup"))
@@ -1198,6 +1209,22 @@ struct ProjectTests {
         expectEqual(sqlite3_column_int(statement, 0), 1)
         sqlite3_finalize(statement); sqlite3_close(db)
     }
+    func testV5AutoDeploymentMigration() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("bots.sqlite"), storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        var profile = member("Existing", role: .manager);profile.lastDshSessionID = "saved-context"
+        try storage.save([profile])
+        var db: OpaquePointer?
+        expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN daemon_url; UPDATE bots SET supervisor_path='~/.local/lib/bots/bots_supervisor.py'; PRAGMA user_version=5", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        expectEqual(try storage.load(), [profile])
+        expectTrue(FileManager.default.fileExists(atPath: url.path + ".v5-backup"))
+        profile.daemonURL = "wss://private-host:9443/ws"
+        try storage.save([profile])
+        expectEqual(try storage.load().first?.daemonURL, profile.daemonURL)
+    }
     func testV3MigrationPreservesMembers() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1206,7 +1233,7 @@ struct ProjectTests {
         try storage.save([p])
         var db: OpaquePointer?
         expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN metadata; DROP TABLE project_records; PRAGMA user_version=3", nil, nil, nil), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN metadata; ALTER TABLE bots DROP COLUMN daemon_url; DROP TABLE project_records; PRAGMA user_version=3", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let migrated = try storage.load()
         expectEqual(migrated.first?.id, p.id)
@@ -1277,6 +1304,7 @@ struct CoreChecks {
             ("Project member scope and identity persistence", { try ProjectTests().testProjectIdentityScopeAndPersistence() }),
             ("Project execution gates and review workflow", { try await ProjectTests().testWorkExecutionGatesAndReview() }),
             ("SQLite v4 direct profiles migrate to Supervisor only", { try ProjectTests().testV4DirectProfilesUpgradeWithoutLosingSessions() }),
+            ("SQLite v5 botdoned automatic deployment migration", { try ProjectTests().testV5AutoDeploymentMigration() }),
             ("SQLite v3 team migration", { try ProjectTests().testV3MigrationPreservesMembers() }),
             ("Swift Supervisor client live detach and task recovery", { try await SupervisorIntegrationTests().testSwiftClientDetachesAndResumesLiveTask() }),
             ("SQLite snapshots, profile updates and restart", { try await RecoveryTests().testSnapshotsSurviveProfileUpdatesAndRestart() }),
@@ -1303,7 +1331,7 @@ struct CoreChecks {
             ("UTF-8 framing", { try framing.testUTF8FragmentationAndMultipleLines() }),
             ("Malformed and oversized frames", { framing.testInvalidAndOversizedInput() }),
             ("SSH argument boundaries", { try framing.testSSHArgumentBoundariesAndShellQuoting() }),
-            ("Supervisor proxy launcher path quoting", { try framing.testProxyLauncherWithQuotedPath() }),
+            ("botdoned management and WSS URL validation", { try framing.testManagementCommandAndDirectURLValidation() }),
             ("Timeline reconciliation", { framing.testTimelineFinalItemsReplaceDeltasWithoutDuplicates() }),
             ("Bidirectional RPC", { try await rpc.testResponseNotificationAndServerRequestRouting() }),
             ("Request timeout", { try await rpc.testTimeoutClosesConnectionAndRejectsFurtherWrites() }),

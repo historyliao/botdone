@@ -26,8 +26,8 @@ struct ProfileEditor: View {
                 TextField("私钥路径（可选）", text: $profile.identityFile, prompt: Text("例如 ~/.ssh/id_ed25519"))
                 TextField("远端可执行路径", text: Binding(get: { profile.executablePath }, set: { profile.executablePath = $0 }), prompt: Text(profile.backend == .codex ? "codex 或绝对路径" : "dsh 或绝对路径"))
                 if profile.backend == .dsh { TextField("DSH profile", text: $profile.dshProfile) }
-                TextField("Supervisor 脚本路径", text: $profile.supervisorPath)
-                Text("需先在远端安装并启动 bots-supervisor。退出本客户端只暂离，任务继续由远端服务管理。")
+                TextField("botdoned 直连地址（可选）", text: $profile.daemonURL, prompt: Text("留空使用自动 SSH 隧道；或 wss://私网地址:端口/ws"))
+                Text("首次连接自动安装或启动 ~/.botdone/botdoned；升级遇到任务会延后。暂离后任务继续。")
                     .font(.caption).foregroundStyle(.secondary)
                 TextField("远端工作目录", text: $profile.directory, prompt: Text("例如 /data/lyy/project"))
             }.textFieldStyle(.roundedBorder)

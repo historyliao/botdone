@@ -1,6 +1,6 @@
 # BotDone：项目、固定成员与团队工作台
 
-当前执行方式已统一为 Supervisor 常驻连接；本文的成员/项目模型不变，最新连接与升级说明见[操作指南](persistent-connections-operations.md)。
+当前执行方式已统一为自动部署的 botdoned 常驻连接；本文的成员/项目模型不变，最新连接与升级说明见[操作指南](persistent-connections-operations.md)。
 
 ## 产品模型
 
@@ -47,7 +47,7 @@ Project B：独立目录和任务
 
 ## 数据与兼容
 
-继续使用现有 bots.sqlite，schema v4 引入项目，当前 v5 统一常驻连接 并在升级前备份。bots 增加 metadata 字段保存角色、职责、作用域（个人或项目）、原成员 ID 和项目上下文；project_records 保存项目目标、环境来源、成员绑定、工作项和有序活动。项目成员绑定独立 runtime profile ID，复用已有 runtime_cache 与最近会话存储。
+继续使用现有 bots.sqlite，schema v4 引入项目，v5 统一常驻连接，当前 v6 支持 botdoned 自动部署并在升级前备份。bots 增加 metadata 字段保存角色、职责、作用域（个人或项目）、原成员 ID 和项目上下文；project_records 保存项目目标、环境来源、成员绑定、工作项和有序活动。项目成员绑定独立 runtime profile ID，复用已有 runtime_cache 与最近会话存储。
 
 团队列表只展示个人作用域 Bot，项目运行配置不会显示为新成员。每个 BotsStore 按作用域加载；保存配置必须合并全部作用域的数据，删除一个项目的运行实例不能删除团队成员或其他项目历史。项目创建时配置与运行绑定在同一 SQLite 事务提交，失败不留下半个项目；未知 schema 拒绝写入。
 

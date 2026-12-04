@@ -22,7 +22,8 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
     public var dshProfile = "acp"
     public var identity = MemberIdentity()
     public var configurationRevision = 1
-    public var supervisorPath = "~/.local/lib/bots/bots_supervisor.py"
+    public var daemonURL = ""
+    public var supervisorPath = "~/.botdone/botdoned"
     public var lastDshSessionID: String?
     public var lastThreadID: String?
     public var executablePath: String {
@@ -37,7 +38,7 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, user, port, identityFile, codexPath, directory, lastThreadID
-        case backend, dshPath, dshProfile, lastDshSessionID, supervisorPath, configurationRevision, identity
+        case backend, dshPath, dshProfile, lastDshSessionID, supervisorPath, configurationRevision, identity, daemonURL
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -52,7 +53,8 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         lastThreadID = try values.decodeIfPresent(String.self, forKey: .lastThreadID)
         identity = try values.decodeIfPresent(MemberIdentity.self, forKey: .identity) ?? MemberIdentity()
         configurationRevision = try values.decodeIfPresent(Int.self, forKey: .configurationRevision) ?? 1
-        supervisorPath = try values.decodeIfPresent(String.self, forKey: .supervisorPath) ?? "~/.local/lib/bots/bots_supervisor.py"
+        supervisorPath = "~/.botdone/botdoned"
+        daemonURL = try values.decodeIfPresent(String.self, forKey: .daemonURL) ?? ""
         backend = try values.decodeIfPresent(AgentKind.self, forKey: .backend) ?? .codex
         dshPath = try values.decodeIfPresent(String.self, forKey: .dshPath) ?? "dsh"
         dshProfile = try values.decodeIfPresent(String.self, forKey: .dshProfile) ?? "acp"
@@ -78,8 +80,9 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         guard executablePath.hasPrefix("/") || !executablePath.contains("/") else {
             throw ClientError("Agent 路径需为绝对路径或 PATH 中的命令名。")
         }
-        guard !supervisorPath.isEmpty, !supervisorPath.contains("\n"), !supervisorPath.contains("\0") else {
-            throw ClientError("请填写有效的远端 Supervisor 脚本路径。")
+        if !daemonURL.isEmpty {
+            guard let endpoint = URL(string: daemonURL), endpoint.scheme == "wss", endpoint.host != nil,
+                  endpoint.user == nil, endpoint.password == nil else { throw ClientError("botdoned 直连地址必须是无用户名密码的 wss:// 地址。") }
         }
         if backend == .dsh {
             guard dshProfile.range(of: #"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"#, options: .regularExpression) != nil else {
@@ -92,15 +95,17 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
     }
 
-    public func sshArguments() throws -> [String] {
-        try validate()
+    public func sshOptions() -> [String] {
         var args = ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                     "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
         if !user.isEmpty { args += ["-l", user] }
         if !port.isEmpty { args += ["-p", port] }
         if !identityFile.isEmpty { args += ["-i", (identityFile as NSString).expandingTildeInPath] }
-        let path = supervisorPath.hasPrefix("~/") ? "\"$HOME\"/" + Self.quote(String(supervisorPath.dropFirst(2))) : Self.quote(supervisorPath)
-        let command = "exec python3 " + path + " proxy"
-        return args + ["--", host, command]
+        return args
+    }
+
+    public func sshArguments(command: String = "true") throws -> [String] {
+        try validate()
+        return sshOptions() + ["--", host, command]
     }
 }
