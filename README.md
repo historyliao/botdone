@@ -115,3 +115,45 @@ tests/integration/     执行节点和安装集成测试
 ```
 
 Go module 位于仓库根目录，两套程序分别构建，源码不再统一放在 daemon/ 下。
+
+## macOS launchd 安装 Server
+
+在仓库执行：
+
+```bash
+npm ci --prefix web
+make install-server
+```
+
+安装器仅支持当前 macOS 桌面用户，无需 sudo。安装目录：
+
+```text
+~/.botdone/
+  bin/botdone-server
+  web/index.html、assets/
+  resources/                 botdoned 双架构程序、清单和安装脚本
+  server.sqlite              业务数据，安装不删除
+  server.sqlite.pre-install  更新前的一份数据库快照
+  logs/server.stdout.log
+  logs/server.stderr.log
+```
+
+LaunchAgent 位于 `~/Library/LaunchAgents/dev.botdone.server.plist`，登录启动，异常退出后重启；退出登录后不保证运行。Mac 睡眠时也不会继续调度。Server 监听 `http://127.0.0.1:3088`，由 Server 直接提供 web/ 的静态文件和 API，不运行 Vite、Node 或 Electron。
+
+获取当前访问链接：
+
+```bash
+/usr/bin/python3 scripts/server_url_macos.py
+```
+
+Electron 填入来源地址及链接中 `#token=` 后的凭据。启动日志包含凭据，权限为 0600，不应公开分享；服务每次重启凭据变化。安装器健康检查会验证当前凭据及 /api/state。
+
+```bash
+launchctl print "gui/$(id -u)/dev.botdone.server"
+launchctl kickstart -k "gui/$(id -u)/dev.botdone.server"
+launchctl bootout "gui/$(id -u)/dev.botdone.server"
+```
+
+分别为查看状态、重启和停止；重启前先结束或核实活动任务。下次登录仍会按 plist 启动。安装器遇到活动任务/审批、未托管的数据库进程或端口占用时拒绝继续；更新时停止当前服务、备份数据库并替换程序资源，启动失败恢复原程序资源。再次安装会重启服务，请不要同时提交新任务。SSH 使用安装用户的 ~/.ssh/config，Agent socket 在安装时写入；系统 ssh-agent 的 socket 变化后可重新安装以刷新。
+
+安装验证：本机完成首次安装与重复安装；launchd 服务运行、Web 首页及认证 API 均正常。验证异常退出后自动重启，已有 3 名成员及 6 条业务记录保留，安装前快照 integrity_check 为 ok。安装期间未在远端执行机器部署或修改服务。

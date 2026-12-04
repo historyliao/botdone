@@ -3,8 +3,10 @@ GO ?= go
 APP := dist/botdone.app
 CODEX ?= codex
 
-.PHONY: all deps build web server app serve run test check test-legacy app-legacy test-long daemon-deps daemon-format daemon-host daemon-assets test-daemon test-daemon-integration install-daemon smoke smoke-dsh clean
+.PHONY: install-server all deps build web server app serve run test check test-legacy app-legacy test-long daemon-deps daemon-format daemon-host daemon-assets test-daemon test-daemon-integration install-daemon smoke smoke-dsh clean
 all: app
+install-server: build daemon-assets
+	/usr/bin/python3 scripts/install_server_macos.py
 deps:
 	npm ci --prefix web
 	npm ci --prefix desktop
