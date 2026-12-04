@@ -23,7 +23,6 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	parent := flag.Int("parent-pid", 0, "owning desktop process; zero for standalone")
 	listen := flag.String("listen", "127.0.0.1:0", "HTTP listen address (loopback only)")
 	db := flag.String("database", filepath.Join(home, ".botdone/server.sqlite"), "business database")
 	legacy := flag.String("legacy", filepath.Join(home, "Library/Application Support/RemoteCodex/bots.sqlite"), "legacy v6 database, imported once")
@@ -68,23 +67,7 @@ func run() error {
 	server := http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *parent > 0 {
-		go func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if os.Getppid() != *parent {
-						stop()
-						return
-					}
-				}
-			}
-		}()
-	}
+
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

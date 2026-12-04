@@ -23,7 +23,7 @@ BotDone 是支持 Codex 和 DeepSeek Harness（DSH ACP）的项目与 Agent 团�
 ## 使用
 
 1. 在 Server 所在机器配置 SSH 密钥、别名和 known_hosts；先手动 SSH 登录并核对主机指纹。远端 Linux 需具备用户 systemd、flock、sha256sum，并已安装和配置 Codex / DSH。
-2. 双击 `dist/botdone.app`。Electron 自动启动本机业务 Server，加载安装包内的 Web 页面。关闭窗口会隐藏到后台；通过应用菜单“退出”关闭本机 Server，远端任务继续。
+2. 先独立启动 Server，再双击 `dist/botdone.app`，填写 Server 来源地址（HTTPS 或回环 HTTP）与启动输出中的访问凭据。Electron 加载该服务提供的 Web 工作台，不包含、启动或关闭 Server。关闭窗口隐藏到后台，退出只关闭客户端。应用菜单“连接 Server…”可切换服务。
 3. 添加长期成员，选择 manager / worker、专业职责、执行引擎与 SSH 环境。通过 nvm 安装的 DSH 推荐填写绝对路径，例如 `/data/lyy/.nvm/versions/node/v24.21.0/bin/dsh`。
 4. 创建项目，填写目标、验收条件、已存在的远端绝对目录，选择 manager 和同 SSH 环境中的 worker。项目概览可继续添加 worker。成员拥有独立的个人会话与项目运行身份。
 5. 在“团队对话”中与成员讨论，创建工作项并明确分派。Enter 发送，Shift+Enter 换行，⌘Enter 不发送。
@@ -35,14 +35,14 @@ Server 首次连接时自动安装 `~/.botdone/botdoned`，只保留一份正式
 
 ## Web 版与构建
 
-开发需要 Node.js 22.12+、npm、Go 1.23+；macOS 桌面打包使用 Electron。远端无需安装 Go、Python 或前端依赖。
+开发需要 Node.js 22.12+、npm（桌面/Web 构建），Go 1.23+（Server 构建）；macOS 桌面打包使用 Electron。远端无需安装 Go、Python 或前端依赖。
 
 ```bash
 make deps
 make app
 ```
 
-产物为 `dist/botdone.app`，包含业务 Server、Web 页面、Linux amd64/arm64 的 botdoned 和安装脚本。可用 `make run` 构建并打开。
+产物为独立客户端 `dist/botdone.app`，仅包含 Electron 壳和连接页，不包含 Server、工作台 Web 资源或 botdoned。`make app` 无需 Go 或 Web 构建；仅构建桌面端时先执行 `npm ci --prefix desktop`。可用 `make run` 构建并打开。
 
 ```bash
 make serve
@@ -65,7 +65,7 @@ ssh -N -L 3088:127.0.0.1:3088 your-server
 
 HTTPS 反向代理可通过 `--origin https://botdone.example.com` 明确外部来源，需转发 Host 和 WebSocket。Server 仍只绑定回环，拒绝来源不匹配的写入和 WebSocket。当前为单用户工作台，不提供多用户 RBAC 或多租户隔离。
 
-浏览器使用的是 **Server 所在机器** 的 SSH 配置与执行资源，不读取浏览器用户本机密钥。Electron 本地模式默认沿用 Mac 的 SSH 环境。
+浏览器使用的是 **Server 所在机器** 的 SSH 配置与执行资源，不读取浏览器用户本机密钥。Electron 不读取 SSH 环境；Server 部署在哪里，就使用哪里的 SSH 配置。
 
 ## 数据与迁移
 
@@ -77,7 +77,7 @@ HTTPS 反向代理可通过 `--origin https://botdone.example.com` 明确外部�
 | 远端执行节点与数据库 | `~/.botdone/botdoned`、`~/.botdone/state.sqlite` |
 | 旧版 Swift 客户端数据库 | `~/Library/Application Support/RemoteCodex/bots.sqlite` |
 
-首次启动在新库为空时只读导入旧版 v6 数据：成员、项目、工作项、原运行身份、最近会话、草稿、历史缓存和事件游标。导入和标记在同一事务完成，保留旧数据库，不重复导入。旧活动任务标记为结果待确认，重新连接时核对远端状态，不重发任务。非 v6 旧库需先使用旧客户端升级。
+Server 首次启动在新库为空时只读导入旧版 v6 数据：成员、项目、工作项、原运行身份、最近会话、草稿、历史缓存和事件游标。导入和标记在同一事务完成，保留旧数据库，不重复导入。旧活动任务标记为结果待确认，重新连接时核对远端状态，不重发任务。非 v6 旧库需先使用旧客户端升级。
 
 可用 `--database` 指定新库，`--legacy` 指定迁移来源，传空字符串可禁用导入。Server 独占业务库；请先退出旧客户端，再使用新版本。原 Swift 源码暂留供兼容回归参考，默认产品入口已切换为 Web / Electron。
 

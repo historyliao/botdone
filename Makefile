@@ -14,10 +14,7 @@ server:
 	mkdir -p .build/server
 	cd daemon && CGO_ENABLED=0 $(GO) build -trimpath -o ../.build/server/botdone-server ./cmd/botdone-server
 build: server web
-app: build daemon-assets
-	mkdir -p .build/botdoned .build/web dist
-	cp .build/daemon/botdoned-linux-* .build/daemon/manifest.json scripts/install_botdoned.sh .build/botdoned/
-	ditto web/dist .build/web
+app:
 	npm run package --prefix desktop
 	ditto .build/desktop/botdone-darwin-$$(node -p process.arch)/botdone.app "$(APP)"
 	codesign --force --deep --sign - "$(APP)"
@@ -26,7 +23,9 @@ serve: build daemon-assets
 	.build/server/botdone-server --web web/dist --resources .build/daemon
 run: app
 	open "$(APP)"
-test: test-daemon web
+test-desktop:
+	node --test desktop/connection.test.cjs
+test: test-daemon web test-desktop
 check: test test-daemon-integration app
 test-legacy: daemon-host
 	$(SWIFT) run CoreChecks

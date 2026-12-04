@@ -5,6 +5,7 @@ packaging
   .then(({ packager }) =>
     packager({
       dir: __dirname,
+      electronZipDir: process.env.ELECTRON_ZIP_DIR,
       name: "botdone",
       platform: "darwin",
       arch: process.arch,
@@ -14,12 +15,7 @@ packaging
       out: path.join(root, ".build", "desktop"),
       overwrite: true,
       asar: true,
-      ignore: [/package\.cjs$/],
-      extraResource: [
-        path.join(root, ".build", "server", "botdone-server"),
-        path.join(root, ".build", "web"),
-        path.join(root, ".build", "botdoned"),
-      ],
+      ignore: [/package\.cjs$/, /\.test\.cjs$/],
     }),
   )
   .then((paths) => console.log(paths.join("\n")))

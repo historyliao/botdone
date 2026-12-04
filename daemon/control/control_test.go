@@ -267,7 +267,11 @@ func TestRealDaemonConversationPermissionAndReconnect(t *testing.T) {
 			defer func() { command.Process.Signal(os.Interrupt); command.Wait() }()
 			var ep endpoint
 			for deadline := time.Now().Add(5 * time.Second); ; {
-				raw, e := exec.Command(binary, "--root", root, "inspect").Output()
+				var raw []byte
+				_, e := os.Stat(filepath.Join(root, "run/endpoint.json"))
+				if e == nil {
+					raw, e = exec.Command(binary, "--root", root, "inspect").Output()
+				}
 				if e == nil && json.Unmarshal(raw, &ep) == nil {
 					break
 				}

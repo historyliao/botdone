@@ -1,6 +1,6 @@
 # 当前架构：Web / Server / 执行节点
 
-0.7 起采用 React + TypeScript 前端、Go 业务 Server 和 Electron macOS 壳。业务规则、持久化、SSH 部署、会话协议、调度与审批在 Server；Electron 管理本机 Server 与窗口，Web 页面不直接连接 botdoned。当前接口、数据归属、迁移和构建方案见 [前后端设计](docs/server-web-electron-design.md) 与 [README](README.md)。
+0.7 起采用 React + TypeScript 前端、Go 业务 Server 和 Electron macOS 壳。业务规则、持久化、SSH 部署、会话协议、调度与审批在 Server；Electron 只管理窗口并连接独立 Server，不包含或管理服务进程，Web 页面不直接连接 botdoned。当前接口、数据归属、迁移和构建方案见 [前后端设计](docs/server-web-electron-design.md) 与 [README](README.md)。
 
 以下保留旧 Swift 实现的设计记录，涉及 SwiftUI、SessionStore、旧库 v6 的部分为迁移参考，不再描述默认产品运行路径。
 

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'"
+    />
+    <title>连接 botdone Server</title>
+    <link rel="stylesheet" href="connect.css" />
+  </head>
+  <body>
+    <main>
+      <div class="brand">botdone</div>
+      <h1>连接你的工作台</h1>
+      <p>
+        Server 独立运行在 Linux
+        或其他机器上。桌面端只连接服务，不安装或管理后端。
+      </p>
+      <form>
+        <label
+          >Server 地址<input
+            id="origin"
+            type="url"
+            required
+            placeholder="https://botdone.example.com"
+            autocomplete="url" /></label
+        ><label
+          >访问凭据<input
+            id="token"
+            type="password"
+            placeholder="已有登录状态时可留空"
+            autocomplete="off"
+        /></label>
+        <div id="error" role="alert"></div>
+        <button>连接工作台</button>
+      </form>
+      <small>SSH 隧道可使用 http://127.0.0.1:端口。只保存服务地址。</small>
+    </main>
+    <script src="connect.js"></script>
+  </body>
+</html>

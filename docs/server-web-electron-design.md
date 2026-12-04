@@ -1,5 +1,7 @@
 # BotDone 前后端与 Electron 架构
 
+> 当前约束以文末“独立客户端修订”为准：Electron 与 Server 独立部署和运行。前文的本机自动启动方案为上一阶段记录，已被替代。
+
 ## 目标与边界
 
 Web 与 macOS Electron 使用同一套 React/TypeScript 界面。前端只维护页面、输入、草稿、展示与交互，不决定角色权限、派单条件、执行状态或数据持久化。Go Server 独占业务 SQLite，提供 HTTP 操作和 WebSocket 状态通知。Electron 仅管理本机 Server、窗口与有限的原生能力。
@@ -59,3 +61,15 @@ HTTP /api/state 返回成员、项目、runtime、消息及可用操作；POST /
 Electron 生产包禁用页面 Node 集成，启用 contextIsolation 和 sandbox；阻止外部页面接管应用窗口。关闭窗口隐藏到后台，明确退出时等待 Server 关闭，必要时结束本机后端。独立 Server 默认只绑定回环，远程 Web 通过 SSH 转发或 HTTPS 反向代理访问。`BOTDONE_DATABASE` 可为桌面联调指定隔离库并禁用旧库导入。
 
 2026-12-04：Go race 检查覆盖原 4 项执行节点测试及新增 8 项业务/接口/迁移测试（含 Codex、DSH 两种真实 botdoned WSS 联调子项）；10 项 Python 执行节点/模拟 systemd 安装测试通过。TypeScript 检查与 Web 生产构建通过，Electron arm64 App 构建通过。使用隔离库在实际 Electron 窗口验证了工作台、manager/worker 创建、项目创建、工作项保存和页面刷新恢复。最终签名包另验证了启动内置 Server、认证、禁用页面 Node 权限、关闭窗口保留 Server，以及退出后父子进程同时结束。未连接用户真实远端、未调用真实模型；Linux systemd 部署仍以模拟安装环境验证。新增功能不代表已交付多人账号、自动派单、图片、交互终端或桌面自动更新。
+
+## 独立客户端修订
+
+Server 与 Electron 独立构建、部署、升级及运行。Electron 不包含 Server、Web 工作区构建产物或 botdoned，不启动或停止任何服务进程，也不读取业务数据库。Linux Server 提供共享 Web UI 与业务 API；浏览器和 Electron 都访问相同服务。Server 不感知 Electron 父进程。
+
+Electron 首次打开显示本地连接页，填写独立 Server 的来源地址与访问凭据；只保存来源地址，凭据交换为该服务的 HttpOnly Cookie，不写入配置。只允许 HTTPS 或回环 HTTP（SSH 隧道）；不提供忽略证书错误功能。页面不获得 Node 权限；连接页 preload 只暴露连接操作，远端业务页不加载该 preload。应用菜单可重新设置 Server，连接失败返回配置页；退出只关闭客户端，不影响 Server 或执行节点。
+
+调用链调整：移除 desktop/main.cjs -> spawn(Server) -> 启动 JSON -> loadURL 和 quit -> kill(Server)；改为配置来源 -> 独立 Web 登录 -> 加载工作区。移除 Server 的 --parent-pid 与父进程监视。make app 仅构建 Electron，make build / make serve 负责独立 Server 与 Web。旧数据迁移由 Server --legacy 显式处理，Electron 不搬运数据库或 SSH 凭据。
+
+桌面构建 `make app` 无 Server/Web/Go 依赖；独立服务使用 `make build daemon-assets` 或 `make serve`。Electron 配置位于 `~/Library/Application Support/botdone/server.json`，仅保存来源地址。凭据仅用于服务认证，Cookie 保存在按服务来源隔离的 Chromium 会话中；不通过 URL 携带。
+
+本次修订验证：独立 Server 编译、12 项 Go race 测试及 2 项桌面连接地址检查通过；实际 Electron 连接隔离 Server，API 认证返回 200，业务页面无 Node/preload 接口；退出 Electron 后 Server 仍正常响应，配置仅包含 origin。联调发现已有测试在服务首次生成证书时立即运行 inspect 会竞争初始化，测试改为等待服务发布 endpoint 后检查，未更改生产初始化逻辑。桌面包不包含 Server、Web 或 botdoned 资源；未在用户 Linux 实机部署。本地测试 Server 仅用于验证，不作为产品默认部署。
