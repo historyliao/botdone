@@ -1,21 +1,21 @@
-# bots：macOS 远程 Bot 工作台
+# bots：macOS 项目与 Agent 团队工作台
 
 ## 目标与界面
 
-使用原生 SwiftUI 界面，通过系统 SSH 操作远端 Codex 或 DeepSeek Harness。新建 Bot 时选择 Codex 或 DSH 引擎，保存多个命名 Bot；每个 Bot 有独立活动连接和任务，可并行运行。
+使用原生 SwiftUI，通过系统 SSH 操作远端 Codex / DSH。TeamWorkspace 提供工作台、项目、成员、设置；Bot 是固定团队成员，有 manager / worker 角色与专业职责。Project 绑定目标、验收条件、远端目录和参与者。详细产品设计与实施范围见 [项目与成员设计](docs/projects-members-design.md)。
 
-三栏布局：左侧管理 Bot 及工作会话，中间显示对话与工具条目，右侧显示模型、任务状态、工具记录、待审批数量和诊断。后端徽标、输入框、回复署名及权限说明随当前 Bot 变化。
+TeamStore 持有团队个人 BotsStore 及每个项目的 BotsStore；各作用域下仍由 SessionStore 独立管理执行。成员加入项目时生成独立运行身份和配置快照，不复用个人会话。项目参与者须同 SSH 环境，发送前校验跨项目成员忙闲和共享目录串行约束。工作项经用户分派，后端完成后待验收，不自动宣称验收通过。失败或重启后未确认任务不自动重发。
 
-BotsStore 持有每个 Bot 独立的 SessionStore 运行实例。切换仅改变选中项，目标未连接时幂等启动；原连接、任务和审批继续保留。输入草稿归属运行实例，异步发送绑定发起时的实例。退出应用汇总所有任务，关闭直接连接；常驻模式只暂离。
-
-新建 Bot → saveProfile → ProfileStorage 事务保存，只追加配置；在线、连接中或执行中不调用 select，不关闭 SSH、不取消任务、不改变审批及当前会话。离线空闲时选中新 Bot。新身份的最近会话 ID 始终清空，已有身份的编辑仍要求断开。编辑表单与审批共用一个 sheet，审批优先且保留表单草稿。
+项目和个人对话复用工具记录、停止、审批、缓存及常驻恢复；切换页面不关闭后台运行实例。退出应用经 TeamStore 汇总全部作用域，再按模式关闭或暂离。
 
 ## 架构
 
 ```text
-SwiftUI 工作台
+SwiftUI 团队工作台
         │
-BotsStore：Bot 配置、选中项、运行实例集合
+TeamStore：项目、固定成员、工作项、分派/验收
+        │
+每作用域 BotsStore：Bot 配置、选中项、运行实例集合
         │
 每 Bot SessionStore：活动会话、任务、审批及连接代际
         ├─ 原 Codex 会话与事件流程
@@ -39,7 +39,7 @@ ServerProfile 增加 backend、dshPath、dshProfile 和 lastDshSessionID。旧�
 
 可执行路径为绝对路径时，将其父目录加入远端 PATH，以支持 nvm 的 env node 启动脚本。主机、用户名、端口、profile 和路径均校验，远端命令参数使用 POSIX 单引号转义。
 
-存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 3` 标记当前结构；建表、JSON 迁移及版本标记在同一事务内完成。配置以 upsert 和按 ID 删除事务更新，保留关联缓存；runtime_cache 保存每个 Bot 的会话视图、草稿、在线及结果待确认快照，app_state 保存选中项。v1/v2 升级前分别写入 .v1-backup/.v2-backup。后台串行执行器批量写缓存，退出前刷新，重启限并发恢复原在线 Bot。失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。
+存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 4` 标记当前结构；建表、JSON 迁移及版本标记在同一事务内完成。配置以 upsert 和按 ID 删除事务更新，保留关联缓存；runtime_cache 保存每个 Bot 的会话视图、草稿、在线及结果待确认快照，app_state 保存选中项。v1/v2/v3 升级前分别写入对应版本的 .vN-backup。后台串行执行器批量写缓存，退出前刷新，重启限并发恢复原在线 Bot。失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。v4 metadata 保存角色、职责与项目作用域，project_records 保存项目、成员绑定、工作项和活动；加入项目时运行配置及项目记录同事务保存。
 
 ## Codex 生命周期
 

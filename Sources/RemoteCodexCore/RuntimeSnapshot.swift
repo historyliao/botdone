@@ -24,13 +24,14 @@ public struct RuntimeSnapshot: Codable, Sendable {
 
 actor RuntimePersistence {
     let storage: ProfileStorage
-    init(_ storage: ProfileStorage) { self.storage = storage }
+    let scope: UUID?
+    init(_ storage: ProfileStorage, scope: UUID? = nil) { self.storage = storage; self.scope = scope }
     func save(_ snapshot: RuntimeSnapshot, id: UUID) throws {
         guard !Task.isCancelled else { return }
         try storage.saveSnapshot(snapshot, botID: id)
     }
     func select(_ id: UUID?) throws {
         guard !Task.isCancelled else { return }
-        try storage.saveSelection(id)
+        try storage.saveSelection(id, scope: scope)
     }
 }

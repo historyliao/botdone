@@ -5,7 +5,7 @@ import Darwin
 public struct ProfileStorage: Sendable {
     public let url: URL
     private let legacyURL: URL
-    private static let columns = "id, position, name, host, user, port, identity_file, codex_path, directory, backend, dsh_path, dsh_profile, last_thread_id, last_dsh_session_id, persistent, supervisor_path, configuration_revision"
+    private static let columns = "id, position, name, host, user, port, identity_file, codex_path, directory, backend, dsh_path, dsh_profile, last_thread_id, last_dsh_session_id, persistent, supervisor_path, configuration_revision, metadata"
 
     public init(url: URL? = nil, legacyURL: URL? = nil) {
         self.url = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -14,41 +14,46 @@ public struct ProfileStorage: Sendable {
     }
 
     public func load() throws -> [ServerProfile] {
-        try withDatabase { db in
-            let statement = try prepare("SELECT \(Self.columns) FROM bots ORDER BY position", db)
-            defer { sqlite3_finalize(statement) }
-            var profiles: [ServerProfile] = []
-            while true {
-                let result = sqlite3_step(statement)
-                if result == SQLITE_DONE { return profiles }
-                guard result == SQLITE_ROW else { throw failure(db) }
-                func value(_ column: Int32) -> String? {
-                    guard let text = sqlite3_column_text(statement, column) else { return nil }
-                    return String(cString: text)
-                }
-                guard let id = value(0).flatMap(UUID.init(uuidString:)),
-                      let backend = value(9).flatMap(AgentKind.init(rawValue:)) else {
-                    throw ClientError("Bot 数据库中的身份或引擎类型无效。")
-                }
-                var profile = ServerProfile()
-                profile.id = id
-                profile.name = value(2) ?? ""
-                profile.host = value(3) ?? ""
-                profile.user = value(4) ?? ""
-                profile.port = value(5) ?? ""
-                profile.identityFile = value(6) ?? ""
-                profile.codexPath = value(7) ?? ""
-                profile.directory = value(8) ?? ""
-                profile.backend = backend
-                profile.dshPath = value(10) ?? ""
-                profile.dshProfile = value(11) ?? ""
-                profile.lastThreadID = value(12)
-                profile.lastDshSessionID = value(13)
-                profile.configurationRevision = Int(value(16) ?? "1") ?? 1
-                profile.persistent = value(14) == "1"
-                profile.supervisorPath = value(15) ?? "~/.local/lib/bots/bots_supervisor.py"
-                profiles.append(profile)
+        try withDatabase { try readProfiles($0) }
+    }
+
+    private func readProfiles(_ db: OpaquePointer) throws -> [ServerProfile] {
+        let statement = try prepare("SELECT \(Self.columns) FROM bots ORDER BY position", db)
+        defer { sqlite3_finalize(statement) }
+        var profiles: [ServerProfile] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return profiles }
+            guard result == SQLITE_ROW else { throw failure(db) }
+            func value(_ column: Int32) -> String? {
+                guard let text = sqlite3_column_text(statement, column) else { return nil }
+                return String(cString: text)
             }
+            guard let id = value(0).flatMap(UUID.init(uuidString:)),
+                  let backend = value(9).flatMap(AgentKind.init(rawValue:)) else {
+                throw ClientError("Bot 数据库中的身份或引擎类型无效。")
+            }
+            var profile = ServerProfile()
+            profile.id = id
+            profile.name = value(2) ?? ""
+            profile.host = value(3) ?? ""
+            profile.user = value(4) ?? ""
+            profile.port = value(5) ?? ""
+            profile.identityFile = value(6) ?? ""
+            profile.codexPath = value(7) ?? ""
+            profile.directory = value(8) ?? ""
+            profile.backend = backend
+            profile.dshPath = value(10) ?? ""
+            profile.dshProfile = value(11) ?? ""
+            profile.lastThreadID = value(12)
+            profile.lastDshSessionID = value(13)
+            profile.configurationRevision = Int(value(16) ?? "1") ?? 1
+            profile.persistent = value(14) == "1"
+            profile.supervisorPath = value(15) ?? "~/.local/lib/bots/bots_supervisor.py"
+            if let metadata = value(17) {
+                profile.identity = try JSONDecoder().decode(MemberIdentity.self, from: Data(metadata.utf8))
+            }
+            profiles.append(profile)
         }
     }
 
@@ -91,7 +96,7 @@ public struct ProfileStorage: Sendable {
         let oldVersion = sqlite3_column_int(schema, 0)
         sqlite3_finalize(schema)
         guard schemaResult == SQLITE_ROW else { throw failure(db) }
-        if (1..<3).contains(oldVersion) { try backup(db, version: oldVersion) }
+        if (1..<4).contains(oldVersion) { try backup(db, version: oldVersion) }
         try execute("BEGIN IMMEDIATE", db)
         do {
             let versionStatement = try prepare("PRAGMA user_version", db)
@@ -101,7 +106,7 @@ public struct ProfileStorage: Sendable {
                 guard sqlite3_step(versionStatement) == SQLITE_ROW else { throw failure(db) }
                 version = sqlite3_column_int(versionStatement, 0)
             }
-            guard version <= 3 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
+            guard version <= 4 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
             if version == 0 {
                 try execute("""
                     CREATE TABLE bots (
@@ -126,6 +131,11 @@ public struct ProfileStorage: Sendable {
                 try execute("ALTER TABLE bots ADD COLUMN supervisor_path TEXT NOT NULL DEFAULT '~/.local/lib/bots/bots_supervisor.py'", db)
                 try execute("ALTER TABLE bots ADD COLUMN configuration_revision INTEGER NOT NULL DEFAULT 1", db)
                 try execute("PRAGMA user_version = 3", db)
+            }
+            if version < 4 {
+                try execute("ALTER TABLE bots ADD COLUMN metadata TEXT NOT NULL DEFAULT '{\"role\":\"worker\",\"specialty\":\"\",\"instructions\":\"\"}'", db)
+                try execute("CREATE TABLE project_records (id TEXT PRIMARY KEY, payload TEXT NOT NULL)", db)
+                try execute("PRAGMA user_version = 4", db)
             }
             if version == 0, FileManager.default.fileExists(atPath: legacyURL.path) {
                 let profiles = try JSONDecoder().decode([ServerProfile].self, from: Data(contentsOf: legacyURL))
@@ -154,14 +164,14 @@ public struct ProfileStorage: Sendable {
         sqlite3_finalize(existing)
         for id in removed { try write("DELETE FROM bots WHERE id = ?", [id], db) }
         try execute("UPDATE bots SET position = -position - 1", db)
-        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET position=excluded.position, name=excluded.name, host=excluded.host, user=excluded.user, port=excluded.port, identity_file=excluded.identity_file, codex_path=excluded.codex_path, directory=excluded.directory, backend=excluded.backend, dsh_path=excluded.dsh_path, dsh_profile=excluded.dsh_profile, last_thread_id=excluded.last_thread_id, last_dsh_session_id=excluded.last_dsh_session_id, persistent=excluded.persistent, supervisor_path=excluded.supervisor_path, configuration_revision=excluded.configuration_revision", db)
+        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET position=excluded.position, name=excluded.name, host=excluded.host, user=excluded.user, port=excluded.port, identity_file=excluded.identity_file, codex_path=excluded.codex_path, directory=excluded.directory, backend=excluded.backend, dsh_path=excluded.dsh_path, dsh_profile=excluded.dsh_profile, last_thread_id=excluded.last_thread_id, last_dsh_session_id=excluded.last_dsh_session_id, persistent=excluded.persistent, supervisor_path=excluded.supervisor_path, configuration_revision=excluded.configuration_revision, metadata=excluded.metadata", db)
         defer { sqlite3_finalize(statement) }
         for (position, profile) in profiles.enumerated() {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
             let values: [String?] = [profile.id.uuidString, String(position), profile.name, profile.host,
                 profile.user, profile.port, profile.identityFile, profile.codexPath, profile.directory,
-                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID, profile.persistent ? "1" : "0", profile.supervisorPath, String(profile.configurationRevision)]
+                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID, profile.persistent ? "1" : "0", profile.supervisorPath, String(profile.configurationRevision), String(decoding: try JSONEncoder().encode(profile.identity), as: UTF8.self)]
             for (index, value) in values.enumerated() {
                 let result: Int32
                 if let value {
@@ -170,6 +180,33 @@ public struct ProfileStorage: Sendable {
                 guard result == SQLITE_OK else { throw failure(db) }
             }
             guard sqlite3_step(statement) == SQLITE_DONE else { throw failure(db) }
+        }
+    }
+
+    public func loadProjects() throws -> [Project] {
+        try withDatabase { db in
+            let statement = try prepare("SELECT payload FROM project_records ORDER BY rowid", db)
+            defer { sqlite3_finalize(statement) }
+            var projects: [Project] = []
+            while true {
+                let result = sqlite3_step(statement)
+                if result == SQLITE_DONE { return projects }
+                guard result == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { throw failure(db) }
+                projects.append(try JSONDecoder().decode(Project.self, from: Data(String(cString: text).utf8)))
+            }
+        }
+    }
+
+    public func saveProject(_ project: Project, adding profiles: [ServerProfile] = []) throws {
+        try withDatabase { db in
+            if !profiles.isEmpty {
+                var all = try readProfiles(db)
+                guard !profiles.contains(where: { p in all.contains { $0.id == p.id } }) else { throw ClientError("项目运行身份重复。") }
+                all.append(contentsOf: profiles)
+                try replace(all, db)
+            }
+            let payload = String(decoding: try JSONEncoder().encode(project), as: UTF8.self)
+            try write("INSERT INTO project_records(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", [project.id.uuidString, payload], db)
         }
     }
 
@@ -200,16 +237,19 @@ public struct ProfileStorage: Sendable {
         }
     }
 
-    public func saveSelection(_ id: UUID?) throws {
+    public func saveSelection(_ id: UUID?, scope: UUID? = nil) throws {
+        let key = scope.map { "selected_project_" + $0.uuidString } ?? "selected_bot"
         try withDatabase { db in
-            try write("INSERT INTO app_state(key, value) VALUES ('selected_bot', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [id?.uuidString ?? ""], db)
+            try write("INSERT INTO app_state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key, id?.uuidString ?? ""], db)
         }
     }
 
-    public func loadSelection() throws -> UUID? {
-        try withDatabase { db in
-            let statement = try prepare("SELECT value FROM app_state WHERE key = 'selected_bot'", db)
+    public func loadSelection(scope: UUID? = nil) throws -> UUID? {
+        let key = scope.map { "selected_project_" + $0.uuidString } ?? "selected_bot"
+        return try withDatabase { db in
+            let statement = try prepare("SELECT value FROM app_state WHERE key = ?", db)
             defer { sqlite3_finalize(statement) }
+            try bind([key], statement, db)
             let result = sqlite3_step(statement)
             if result == SQLITE_DONE { return nil }
             guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else { throw failure(db) }

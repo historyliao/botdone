@@ -3,7 +3,7 @@ import RemoteCodexCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var store: BotsStore?
+    weak var store: TeamStore?
     private var terminating = false
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateLater }
@@ -28,10 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct BotsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var store = BotsStore()
+    @StateObject private var store = TeamStore()
     var body: some Scene {
         Window("bots", id: "main") {
-            BotsWorkspace(store: store)
+            TeamWorkspace(team: store)
                 .frame(minWidth: 1060, minHeight: 650)
                 .onAppear { delegate.store = store }
                 .task { await store.restoreOnline() }
@@ -39,11 +39,8 @@ struct BotsApp: App {
         .defaultSize(width: 1320, height: 850)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("新建 Bot") { NotificationCenter.default.post(name: .newBotRequested, object: nil) }
+                Button("添加成员") { NotificationCenter.default.post(name: .newBotRequested, object: nil) }
                     .keyboardShortcut("n")
-                Button("新建会话") { let runtime = store.active; Task { await runtime.newThread() } }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .disabled(!store.active.connected || store.active.locked)
             }
         }
     }
@@ -51,9 +48,4 @@ struct BotsApp: App {
 
 extension Notification.Name {
     static let newBotRequested = Notification.Name("bots.newBotRequested")
-}
-
-struct BotsWorkspace: View {
-    @ObservedObject var store: BotsStore
-    var body: some View { ContentView(store: store.active, bots: store) }
 }

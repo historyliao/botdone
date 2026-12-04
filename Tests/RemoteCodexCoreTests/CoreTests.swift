@@ -951,7 +951,7 @@ struct RecoveryTests {
         try storage.saveSnapshot(runtime.snapshot(), botID: profile.id)
         var db: OpaquePointer?
         expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; PRAGMA user_version=2", nil, nil, nil), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; ALTER TABLE bots DROP COLUMN metadata; DROP TABLE project_records; PRAGMA user_version=2", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         expectEqual(try storage.load(), [profile])
         expectEqual(try storage.loadSnapshot(profile.id)?.draft, "v2 cached draft")
@@ -967,7 +967,7 @@ struct RecoveryTests {
         try storage.save([profile])
         var db: OpaquePointer?
         expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        expectEqual(sqlite3_exec(db, "DROP TABLE runtime_cache; DROP TABLE app_state; ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; PRAGMA user_version=1", nil, nil, nil), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "DROP TABLE runtime_cache; DROP TABLE app_state; ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; ALTER TABLE bots DROP COLUMN metadata; DROP TABLE project_records; PRAGMA user_version=1", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         expectEqual(try storage.load(), [profile])
         expectTrue(FileManager.default.fileExists(atPath: url.path + ".v1-backup"))
@@ -1061,6 +1061,148 @@ struct SupervisorIntegrationTests {
 }
 
 @MainActor
+struct ProjectTests {
+    private func member(_ name: String, role: MemberRole) -> ServerProfile {
+        var p = ServerProfile()
+        p.name = name; p.host = "same-server"; p.directory = "/personal"; p.backend = .dsh
+        p.identity.role = role; p.identity.specialty = "测试职责"
+        return p
+    }
+    func testProjectIdentityScopeAndPersistence() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        let team = TeamStore(storage: storage)
+        let manager = member("Alice", role: .manager)
+        let worker = member("Bob", role: .worker)
+        try team.members.saveProfile(manager); try team.members.saveProfile(worker)
+        expectThrows(try team.createProject(name: "Wrong", goal: "goal", acceptance: "test", directory: "/one", managerID: worker.id, workers: []))
+        expectThrows(try team.createProject(name: "Wrong", goal: "goal", acceptance: "test", directory: "relative", managerID: manager.id, workers: [worker.id]))
+        expectEqual(try storage.loadProjects().count, 0)
+        expectEqual(try storage.load().count, 2)
+        var incomplete = Project(name: "Rollback", goal: "x", acceptance: "x", directory: "/x", managerID: manager.id)
+        incomplete.activity.append(ProjectActivity("must roll back"))
+        var newProfile = worker; newProfile.id = UUID()
+        expectThrows(try storage.saveProject(incomplete, adding: [newProfile, newProfile]))
+        expectEqual(try storage.load().count, 2)
+        expectEqual(try storage.loadProjects().count, 0)
+        let one = try team.createProject(name: "One", goal: "goal", acceptance: "tests", directory: "/one", managerID: manager.id, workers: [worker.id])
+        let two = try team.createProject(name: "Two", goal: "goal", acceptance: "tests", directory: "/two", managerID: manager.id, workers: [])
+        try team.addMembers([worker.id], to: two)
+        let first = try requireValue(team.project(one))
+        let second = try requireValue(team.project(two))
+        let firstBob = try requireValue(first.members.first { $0.id == worker.id })
+        let secondBob = try requireValue(second.members.first { $0.id == worker.id })
+        expectTrue(firstBob.runtimeID != secondBob.runtimeID && firstBob.runtimeID != worker.id)
+        expectEqual(team.store(one)?.runtime(firstBob.runtimeID)?.selectedProfile?.directory, "/one")
+        expectEqual(team.store(two)?.runtime(secondBob.runtimeID)?.selectedProfile?.directory, "/two")
+        expectEqual(team.members.profiles.count, 2)
+        try storage.saveSelection(worker.id)
+        try storage.saveSelection(firstBob.runtimeID, scope: one)
+        try storage.saveSelection(secondBob.runtimeID, scope: two)
+        expectEqual(try storage.loadSelection(), worker.id)
+        expectEqual(try storage.loadSelection(scope: one), firstBob.runtimeID)
+        expectEqual(try storage.loadSelection(scope: two), secondBob.runtimeID)
+        var promoted = worker; promoted.identity.role = .manager
+        expectThrows(try team.members.saveProfile(promoted))
+        var renamed = worker; renamed.name = "Bob renamed"
+        try team.members.saveProfile(renamed)
+        expectEqual(try storage.load().count, 6)
+        team.members.select(worker.id); team.members.removeSelected()
+        expectTrue(team.member(worker.id) != nil)
+        expectTrue(team.members.errorMessage?.contains("项目") == true)
+        let loaded = TeamStore(storage: storage)
+        expectEqual(loaded.projects.count, 2)
+        expectEqual(loaded.members.profiles.count, 2)
+        expectEqual(loaded.store(one)?.profiles.count, 2)
+        expectThrows(try loaded.changeStatus(one, to: .completed))
+        try loaded.changeStatus(one, to: .archived)
+        expectThrows(try loaded.addWork(projectID: one, title: "No", detail: "test", assigneeID: worker.id))
+        var cross = member("Elsewhere", role: .worker); cross.host = "other-server"
+        try team.members.saveProfile(cross)
+        expectThrows(try team.addMembers([cross.id], to: two))
+        expectEqual(try storage.loadProjects().first { $0.id == two }?.members.count, 2)
+    }
+    func testWorkExecutionGatesAndReview() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        var transports: [UUID: FakeTransport] = [:]
+        var requests: [UUID: JSON] = [:]
+        let team = TeamStore(storage: storage, makeTransport: { profile in
+            let transport = FakeTransport(); transports[profile.id] = transport
+            transport.handler = { message in
+                switch message["method"].string {
+                case "initialize": transport.reply(message, .object(["protocolVersion": .number(1), "agentCapabilities": .object([:])]))
+                case "session/new": transport.reply(message, .object(["sessionId": .string(profile.id.uuidString)]))
+                case "session/prompt": requests[profile.id] = message
+                default: break
+                }
+            }
+            return transport
+        })
+        let manager = member("Alice", role: .manager), worker = member("Bob", role: .worker)
+        try team.members.saveProfile(manager); try team.members.saveProfile(worker)
+        let one = try team.createProject(name: "One", goal: "goal", acceptance: "tests", directory: "/one", managerID: manager.id, workers: [worker.id])
+        let two = try team.createProject(name: "Two", goal: "goal", acceptance: "tests", directory: "/two", managerID: manager.id, workers: [worker.id])
+        expectThrows(try team.addWork(projectID: one, title: "x", detail: "test", assigneeID: manager.id))
+        try team.addWork(projectID: one, title: "Implement", detail: "pass tests", assigneeID: worker.id)
+        let item = try requireValue(team.project(one)?.items.first)
+        await team.dispatch(projectID: one, itemID: item.id)
+        for _ in 0..<10 { await Task.yield() }
+        let binding = try requireValue(team.project(one)?.members.first { $0.id == worker.id })
+        let runtime = try requireValue(team.store(one)?.runtime(binding.runtimeID))
+        expectTrue(runtime.running)
+        expectEqual(team.project(one)?.items.first?.status, .running)
+        let request = try requireValue(requests[binding.runtimeID])
+        expectTrue(request["params"]["prompt"].array.first?["text"].string?.contains("worker") == true)
+        expectTrue(request["params"]["prompt"].array.first?["text"].string?.contains("/one") == true)
+        let reboot = TeamStore(storage: storage)
+        expectEqual(reboot.project(one)?.items.first?.status, .uncertain)
+        expectEqual(requests.count, 1)
+        let secondBinding = try requireValue(team.project(two)?.members.first { $0.id == worker.id })
+        let secondRuntime = try requireValue(team.store(two)?.runtime(secondBinding.runtimeID))
+        await secondRuntime.connect()
+        expectFalse(await secondRuntime.send("must be blocked"))
+        expectTrue(secondRuntime.errorMessage?.contains("忙") == true)
+        let managerBinding = try requireValue(team.project(one)?.members.first { $0.id == manager.id })
+        let managerRuntime = try requireValue(team.store(one)?.runtime(managerBinding.runtimeID))
+        await managerRuntime.connect()
+        expectFalse(await managerRuntime.send("same directory blocked"))
+        expectThrows(try team.changeStatus(one, to: .archived))
+        let transport = try requireValue(transports[binding.runtimeID])
+        transport.reply(request, .object(["stopReason": .string("end_turn")]))
+        for _ in 0..<40 { await Task.yield() }
+        expectEqual(team.project(one)?.items.first?.status, .review)
+        expectThrows(try team.changeStatus(one, to: .completed))
+        expectThrows(try team.review(projectID: one, itemID: item.id, accept: true, note: ""))
+        try team.review(projectID: one, itemID: item.id, accept: true, note: "Tests inspected")
+        try team.changeStatus(one, to: .completed)
+        expectEqual(team.project(one)?.status, .completed)
+        expectFalse(await runtime.send("completed project cannot run"))
+        for store in team.allStores { for profile in store.profiles { store.runtime(profile.id)?.disconnect() } }
+        let restored = TeamStore(storage: storage)
+        expectEqual(restored.project(one)?.items.first?.status, .accepted)
+    }
+    func testV3MigrationPreservesMembers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("bots.sqlite"), p = member("Old", role: .worker)
+        let storage = ProfileStorage(url: url)
+        try storage.save([p])
+        var db: OpaquePointer?
+        expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN metadata; DROP TABLE project_records; PRAGMA user_version=3", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        let migrated = try storage.load()
+        expectEqual(migrated.first?.id, p.id)
+        expectEqual(migrated.first?.identity.role, .worker)
+        expectTrue(migrated.first?.identity.projectID == nil)
+        expectTrue(FileManager.default.fileExists(atPath: url.path + ".v3-backup"))
+    }
+}
+
+@MainActor
 private enum Checks {
     static var failures: [String] = []
     static func record(_ message: String, file: String, line: Int) {
@@ -1118,6 +1260,9 @@ struct CoreChecks {
         let dsh = DshTests()
         let switching = ConnectionSwitchTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("Project member scope and identity persistence", { try ProjectTests().testProjectIdentityScopeAndPersistence() }),
+            ("Project execution gates and review workflow", { try await ProjectTests().testWorkExecutionGatesAndReview() }),
+            ("SQLite v3 team migration", { try ProjectTests().testV3MigrationPreservesMembers() }),
             ("Swift Supervisor client live detach and task recovery", { try await SupervisorIntegrationTests().testSwiftClientDetachesAndResumesLiveTask() }),
             ("SQLite snapshots, profile updates and restart", { try await RecoveryTests().testSnapshotsSurviveProfileUpdatesAndRestart() }),
             ("SQLite v2 upgrade preserves cached history", { try RecoveryTests().testV2UpgradePreservesHistory() }),

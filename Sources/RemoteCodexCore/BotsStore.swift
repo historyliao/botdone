@@ -13,6 +13,10 @@ public final class BotsStore: ObservableObject {
     private var restoreIDs: [UUID] = []
     private var restored = false
     private var shuttingDown = false
+    public let scopeProjectID: UUID?
+    public var validateProfileChange: ((ServerProfile) throws -> Void)?
+    public var canRemove: ((UUID) -> String?)?
+    public var configureRuntime: ((SessionStore) -> Void)?
     private let persistence: RuntimePersistence
     private let storage: ProfileStorage
     private let makeTransport: ((ServerProfile) throws -> any Transport)?
@@ -21,17 +25,18 @@ public final class BotsStore: ObservableObject {
     public var hasActiveTasks: Bool { runtimes.values.contains { $0.running || $0.busy } }
     public var pendingApprovals: Int { runtimes.values.reduce(0) { $0 + $1.prompts.count } }
 
-    public init(storage: ProfileStorage = ProfileStorage(), makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
+    public init(storage: ProfileStorage = ProfileStorage(), scopeProjectID: UUID? = nil, makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
+        self.scopeProjectID = scopeProjectID
         self.storage = storage
-        self.persistence = RuntimePersistence(storage)
+        self.persistence = RuntimePersistence(storage, scope: scopeProjectID)
         self.makeTransport = makeTransport
         var placeholder = ServerProfile()
         placeholder.name = "未选择 Bot"
         empty = SessionStore(profile: placeholder, storage: storage, makeTransport: makeTransport)
         do {
-            profiles = try storage.load()
+            profiles = try storage.load().filter { $0.identity.projectID == scopeProjectID }
             for profile in profiles { install(profile) }
-            let selected = try storage.loadSelection()
+            let selected = try storage.loadSelection(scope: scopeProjectID)
             selectedID = profiles.contains { $0.id == selected } ? selected : profiles.first?.id
         } catch { errorMessage = error.localizedDescription }
     }
@@ -46,6 +51,7 @@ public final class BotsStore: ObservableObject {
                 if snapshot.wasConnected { restoreIDs.append(profile.id) }
             }
         } catch { errorMessage = "缓存读取失败：" + error.localizedDescription }
+        configureRuntime?(runtime)
         runtimes[profile.id] = runtime
         observations[profile.id] = runtime.objectWillChange.sink { [weak self] _ in
             guard let self else { return }
@@ -71,6 +77,8 @@ public final class BotsStore: ObservableObject {
 
     public func saveProfile(_ input: ServerProfile) throws {
         try input.validate()
+        try validateProfileChange?(input)
+        guard input.identity.projectID == scopeProjectID else { throw ClientError("成员作用域不匹配。") }
         let existing = profiles.contains { $0.id == input.id }
         if let runtime = runtimes[input.id], runtime.connected || runtime.locked {
             throw ClientError("请先断开目标 Bot 再编辑运行配置。")
@@ -102,13 +110,14 @@ public final class BotsStore: ObservableObject {
         }
         try storage.save(updated, clearingCaches: resetCache ? [profile.id] : [])
         saves.removeValue(forKey: profile.id)?.cancel()
-        profiles = updated
+        profiles = updated.filter { $0.identity.projectID == scopeProjectID }
         install(profile)
         if selectedID == nil || (!existing && !runtimes.values.contains { $0.connected || $0.locked }) { select(profile.id) }
     }
 
     public func removeSelected() {
         guard let id = selectedID, let runtime = runtimes[id], !runtime.connected, !runtime.locked else { return }
+        if let reason = canRemove?(id) { errorMessage = reason; return }
         if runtime.requiresRemoteStop {
             errorMessage = "远端 Bot 可能仍在运行，请重新连接并停止 Bot 后再删除。"
             return
@@ -119,9 +128,15 @@ public final class BotsStore: ObservableObject {
             saves.removeValue(forKey: id)?.cancel()
             observations.removeValue(forKey: id)
             runtimes.removeValue(forKey: id)
-            profiles = updated
-            selectedID = updated.first?.id
+            profiles = updated.filter { $0.identity.projectID == scopeProjectID }
+            selectedID = profiles.first?.id
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    public func reload() throws {
+        profiles = try storage.load().filter { $0.identity.projectID == scopeProjectID }
+        for profile in profiles where runtimes[profile.id] == nil { install(profile) }
+        if !profiles.contains(where: { $0.id == selectedID }) { selectedID = profiles.first?.id }
     }
 
     private func scheduleSave(_ id: UUID) {

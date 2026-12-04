@@ -1,19 +1,28 @@
 # bots
 
-原生 macOS 远程 Bot 工作台。新建 Bot 时选择 **Codex** 或 **DeepSeek Harness（DSH ACP）**，通过系统 SSH 在服务器的真实项目目录中对话和执行任务。
+原生 macOS 多 Agent 团队工作台。固定成员使用 **Codex** 或 **DeepSeek Harness（DSH ACP）**，在远端项目目录中协作执行任务。
 
-界面分为 Bot 与会话导航、对话工作区、运行详情三栏，显示当前 Bot、模型、任务状态、工具记录和待审批数量。可以创建多个 Bot，每个 Bot 独立保持连接，可同时执行各自任务。
+## 工作台与项目
+
+- **工作台**：待审批、待验收工作项、进行中的项目、成员忙闲与最近动态。
+- **项目**：任务目标、验收条件、工作目录、一名 manager 和若干 worker；提供概览、工作项、成员与独立对话。
+- **成员**：长期存在的 Bot，配置固定角色（manager / worker）、专业职责、Agent 引擎和 SSH 环境，可加入多个项目。
+- **设置**：存储路径、运行边界和远端服务部署说明。
+
+同一成员在不同项目使用独立会话、目录和历史，个人对话也独立保留。项目成员配置是加入时的快照，修改团队成员不会暗中切换项目运行环境。第一版每个成员一次执行一项任务，同一项目共享目录串行执行，尚未自动分配 Git worktree。
 
 ## 使用
 
-1. 在远端安装 Codex 或 DSH，完成对应后端的模型配置/登录。
-2. 在 Mac 终端先通过 SSH 登录服务器，核对主机指纹，确保密钥认证可用。
-3. 运行 `make run` 或双击 `dist/bots.app`，点击「新建 Bot」。
-4. 选择运行引擎，填写 Bot 名称、SSH 别名、远端可执行路径和工作目录。DSH 默认 profile 为 `acp`。
-5. 保存并连接后，直接发送消息，或从会话列表恢复已有上下文。Enter 发送、Shift+Enter 换行，⌘N 新建 Bot，⇧⌘N 新建会话；执行中可点击停止。
-6. 点击左侧其他 Bot 只切换显示，原 Bot 的连接和任务继续；首次点击尚未启动的 Bot 时建立连接。每个 Bot 分别保存输入草稿，侧栏显示后台状态和待审批数量。
+1. 在远端安装 Codex 或 DSH，完成模型配置；Mac 终端先 SSH 登录并核对主机指纹，确保密钥认证可用。
+2. 运行 `make run` 或双击 `dist/bots.app`，在“成员”页添加 manager 和 worker，设置专业职责及执行配置。⌘N 添加成员。
+3. 新建项目，填写名称、目标、验收条件与远端绝对工作目录，选择 manager 和同 SSH 环境的 worker。创建后也可在项目“成员”页添加已有 worker。
+4. 项目“概览”中点击“与负责人讨论计划”，连接成员后对话。Enter 发送、Shift+Enter 换行，⌘Enter 不发送。
+5. 根据确认的计划创建工作项，指定 worker 和验收要求，点击“分派执行”。执行结束进入待验收；检查输出后填写证据，通过或退回。
+6. 全部工作项通过后可完成项目；空闲时可归档或重新打开。项目和历史保留，成员身份不删除。
 
-已保存的 Codex 连接会继续读取，缺少 backend 字段的旧配置默认按 Codex 处理。程序改名为 bots，同时保留旧版 bundle identifier 和配置路径以兼容现有连接。
+manager 提供项目规划和验收建议；第一版分派及验收由用户明确操作，不自动把自然语言计划当成系统派单。失败/中断显示结果待确认，不自动重发任务。后台审批在工作台和项目成员状态中提示，进入对应对话处理。个人对话可刷新/切换后端历史会话；项目固定使用成员的项目会话。
+
+已有 Bot 升级后保留 ID、连接配置与个人会话，默认角色为 worker；断开后可编辑为 manager。新数据库结构为 v4，升级前保留备份。角色不改变远端沙箱和审批权限。
 
 推荐在 `~/.ssh/config` 配置别名：
 
@@ -85,11 +94,14 @@ make smoke-dsh DSH_HOST=anvildev DSH_PATH=/data/lyy/.nvm/versions/node/v24.21.0/
 
 2026-12-04 持久连接三个阶段通过 41 项 Swift 核心检查、5 项 Supervisor 集成测试、31 秒长请求检查及 Release 构建。测试不调用真实模型，远端服务需按部署指南安装。本轮原生界面控制服务不可用，未实测窗口交互。
 
+项目与成员版通过 44 项核心检查、5 项 Supervisor 集成测试及 Release 构建；窗口控制服务不可用，本轮未进行原生界面实测。
+
 ## 手动验证与设计
 
 - [Codex 终端手动验证](docs/manual-verification.md)
 - [DSH ACP 终端手动测试](docs/deepseek-harness-acp-manual-verification.md)
 - [DSH ACP 协议设计及源码依据](docs/deepseek-harness-acp-design.md)
+- [项目、成员与工作台设计](docs/projects-members-design.md)
 - [当前客户端架构](DESIGN.md)
 - [Bot 持久连接与重启恢复方案](docs/persistent-connections-design.md)
 - [持久连接使用与远端服务部署](docs/persistent-connections-operations.md)
@@ -110,7 +122,10 @@ Bot 配置及两个后端各自的最近会话 ID 保存在 SQLite 数据库 `~/
 Sources/
   RemoteCodex/              SwiftUI 工作台与应用生命周期（构建产品为 Bots）
   RemoteCodexCore/
-    ServerProfile.swift     后端类型、旧配置兼容与 SSH 启动参数
+    ServerProfile.swift     成员身份、后端类型、兼容与 SSH 参数
+    Project.swift           项目、成员关系、工作项和活动模型
+    TeamStore.swift         团队、项目运行作用域及分派/验收
+    ProfileStorage.swift    SQLite 配置、项目与消息缓存
     Transport.swift         子进程及双向管道
     RPCClient.swift         JSON-RPC 信封、请求匹配、控制请求超时
     DshACPClient.swift      ACP 握手、会话、长 prompt、取消和关闭

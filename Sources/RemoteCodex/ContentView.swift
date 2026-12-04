@@ -4,7 +4,7 @@ import RemoteCodexCore
 struct ContentView: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var bots: BotsStore
-    @State private var editing: ServerProfile?
+    var projectMode = false
     @State private var followOutput = true
     @State private var showInspector = true
     @State private var expanded: Set<String> = []
@@ -12,163 +12,60 @@ struct ContentView: View {
     private var tools: [TimelineEntry] { store.timeline.entries.filter { !$0.isMessage } }
 
     var body: some View {
-        NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 245, ideal: 265, max: 330)
-        } detail: {
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    header
-                    if let error = bots.errorMessage ?? store.errorMessage { errorBanner(error) }
-                    if let notice = store.historyNotice {
-                        Label(notice, systemImage: "clock.arrow.circlepath")
-                            .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12).background(.blue.opacity(0.05))
-                    }
-                    conversation
-                    composer
-                }.frame(minWidth: 420, maxWidth: .infinity)
-                if showInspector {
-                    Divider()
-                    inspector.frame(width: 280)
-                }
-            }.background(Color(nsColor: .textBackgroundColor))
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .newBotRequested)) { _ in beginNewBot() }
-        .sheet(isPresented: Binding(get: { editing != nil || !store.prompts.isEmpty }, set: { presented in
-            if !presented && store.prompts.isEmpty { editing = nil }
-        })) {
-            Group {
-                if let prompt = store.prompts.first {
-                    PromptView(prompt: prompt, entries: store.timeline.entries, stop: { let runtime = store; Task { await runtime.stop() } }) { accept, answers in
-                        store.answer(prompt, accept: accept, answers: answers)
-                    }.id(prompt.id)
-                } else if let profile = editing {
-                    ProfileEditor(profile: Binding(get: { editing ?? profile }, set: { editing = $0 }),
-                                  isNew: !bots.profiles.contains { $0.id == profile.id }, close: { editing = nil }) {
-                        try bots.saveProfile($0)
-                    }
-                }
-            }.interactiveDismissDisabled(!store.prompts.isEmpty)
-        }
-        .toolbar {
-            ToolbarItem {
-                Button { showInspector.toggle() } label: { Image(systemName: "sidebar.right") }.help("显示运行详情")
+        detail
+            .sheet(item: Binding(get: { store.prompts.first }, set: { _ in })) { prompt in
+                PromptView(prompt: prompt, entries: store.timeline.entries, stop: {
+                    let runtime = store; Task { await runtime.stop() }
+                }) { accept, answers in store.answer(prompt, accept: accept, answers: answers) }
+                    .id(prompt.id).interactiveDismissDisabled()
             }
-        }
-    }
-
-    private func beginNewBot() {
-        if editing == nil { editing = bots.newBotDraft() }
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 11) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
-                    .frame(width: 40, height: 40).background(.blue.gradient, in: RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("bots").font(.system(size: 18, weight: .semibold))
-                    Text("远程 Bot 工作台").font(.caption).foregroundStyle(.secondary)
+            .toolbar {
+                ToolbarItem {
+                    Button { showInspector.toggle() } label: { Image(systemName: "sidebar.right") }.help("显示运行详情")
                 }
-            }.padding(18)
-            Button(action: beginNewBot) { Label("新建 Bot", systemImage: "plus").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent).padding(.horizontal, 14).padding(.bottom, 8)
-                .help("新建 Bot ⌘N，不中断当前任务")
-            sectionHeading("我的 BOTS") { EmptyView() }
-            ScrollView {
-                VStack(spacing: 6) {
-                    ForEach(bots.profiles) { profile in
-                        Button { Task { await bots.activate(profile.id) } } label: {
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: profile.backend.symbol).font(.system(size: 15))
-                                    .foregroundStyle(profile.backend == .dsh ? Color.purple : .blue)
-                                    .frame(width: 30, height: 30).background(.background, in: RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(profile.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                                    Text(bots.runtime(profile.id).map { $0.prompts.isEmpty ? $0.status : "待审批 \($0.prompts.count)" } ?? profile.backend.badge).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 2)
-                                if bots.selectedID == profile.id {
-                                    Circle().fill(store.connected ? .green : .blue).frame(width: 7, height: 7).padding(.top, 9)
-                                }
-                            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(bots.selectedID == profile.id ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10))
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain).help("切换 Bot，后台任务继续运行")
-                    }
-                    if bots.profiles.isEmpty {
-                        Button(action: beginNewBot) {
-                            Label("创建第一个 Bot", systemImage: "plus.circle").frame(maxWidth: .infinity).padding(12)
-                        }.buttonStyle(.plain).foregroundStyle(.blue)
-                    }
-                }.padding(.horizontal, 10)
-            }.frame(maxHeight: min(CGFloat(max(bots.profiles.count, 1)) * 66 + 14, 210))
-            if bots.selectedID != nil {
+            }
+    }
+
+    private var detail: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                header
                 HStack {
-                    Button { editing = store.selectedProfile } label: { Image(systemName: "slider.horizontal.3") }.help("编辑 Bot")
-                        .disabled(store.connected || store.busy || store.switching)
-                    Button(role: .destructive) { bots.removeSelected() } label: { Image(systemName: "trash") }.help("删除 Bot")
-                        .disabled(store.connected || store.busy || store.switching)
+                    Text(store.selectedProfile?.identity.role.title ?? "worker").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if store.connected {
                         Button(store.selectedProfile?.persistent == true ? "暂离" : "断开") {
-                            let runtime = store
-                            Task { await runtime.disconnectGracefully() }
-                        }.disabled(store.selectedProfile?.persistent == true ? store.busy : store.locked)
+                            let runtime = store; Task { await runtime.disconnectGracefully() }
+                        }.disabled(store.busy || (store.running && store.selectedProfile?.persistent != true))
                         if store.selectedProfile?.persistent == true {
-                            Button("停止 Bot") { let runtime = store; Task { await runtime.stopBot() } }
-                                .disabled(store.locked)
+                            Button("停止 Bot") { let runtime = store; Task { await runtime.stopBot() } }.disabled(store.locked)
                         }
                     } else {
-                        Button("启动 Bot") { Task { await store.connect() } }.buttonStyle(.borderedProminent)
-                            .disabled(store.busy || store.switching).keyboardShortcut("r", modifiers: [.command, .shift])
+                        Button("连接成员") { let runtime = store; Task { await runtime.connect() } }.disabled(store.busy)
                     }
-                }.buttonStyle(.borderless).controlSize(.small).padding(14)
-            }
-            Divider().padding(.horizontal, 14)
-            sectionHeading("工作会话") {
-                Button { let runtime = store; Task { await runtime.refreshThreads() } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(!store.connected || store.locked || !store.canListSessions).help("刷新会话")
-                Button { let runtime = store; Task { await runtime.newThread() } } label: { Image(systemName: "square.and.pencil") }
-                    .disabled(!store.connected || store.locked).help("新建会话 ⇧⌘N")
-            }
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(store.threads) { thread in
-                        Button { let runtime = store; Task { await runtime.openThread(thread.id) } } label: {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: thread.id == store.threadID ? "bubble.left.and.bubble.right.fill" : "bubble.left")
-                                    .foregroundStyle(thread.id == store.threadID ? accent : .secondary)
-                                Text(thread.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                            }.font(.system(size: 12)).padding(11)
-                                .background(store.threadID == thread.id ? accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 9))
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(!store.connected || store.locked || (!store.canResumeSessions && thread.id != store.threadID))
+                    if !projectMode {
+                        Menu("会话") {
+                            Button("刷新列表") { let runtime = store; Task { await runtime.refreshThreads() } }
+                            ForEach(store.threads) { thread in
+                                Button(thread.title) { let runtime = store; Task { await runtime.openThread(thread.id) } }
+                            }
+                        }.disabled(!store.connected || store.locked)
+                        Button("新建会话") { let runtime = store; Task { await runtime.newThread() } }
+                            .disabled(!store.connected || store.locked).keyboardShortcut("n", modifiers: [.command, .shift])
                     }
-                    if store.nextCursor != nil {
-                        Button("加载更多") { let runtime = store; Task { await runtime.refreshThreads(more: true) } }.disabled(store.locked || !store.connected).padding(8)
+                    if store.taskUncertain {
+                        Button("已人工确认上次结果") { store.confirmTaskOutcome() }.disabled(store.running || store.busy)
                     }
-                    if store.threads.isEmpty {
-                        Text(store.connected ? "新建会话，开始一项任务" : "连接后查看远端会话")
-                            .font(.caption).foregroundStyle(.tertiary).padding(.vertical, 24)
-                    }
-                }.padding(.horizontal, 10)
-            }
-            Divider()
-            HStack(spacing: 7) {
-                Image(systemName: "lock.shield")
-                Text("SSH 加密 · 系统密钥认证")
-            }.font(.caption2).foregroundStyle(.secondary).padding(16)
-        }.background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private func sectionHeading<Actions: View>(_ title: String, @ViewBuilder actions: () -> Actions) -> some View {
-        HStack {
-            Text(title).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-            Spacer()
-            actions()
-        }.buttonStyle(.borderless).padding(.horizontal, 18).padding(.vertical, 12)
+                }.padding(.horizontal, 18).padding(.vertical, 8)
+                if let error = bots.errorMessage ?? store.errorMessage { errorBanner(error) }
+                if let notice = store.historyNotice {
+                    Text(notice).font(.caption).foregroundStyle(.secondary).padding(12)
+                }
+                conversation
+                composer
+            }.frame(minWidth: 380, maxWidth: .infinity)
+            if showInspector { Divider(); inspector.frame(width: 250) }
+        }.background(Color(nsColor: .textBackgroundColor))
     }
 
     private var header: some View {

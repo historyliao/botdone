@@ -10,12 +10,16 @@ struct ProfileEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(isNew ? "新建 Bot" : "编辑 Bot").font(.title2.weight(.semibold))
+            Text(isNew ? "添加成员" : "编辑成员").font(.title2.weight(.semibold))
             Form {
                 Picker("运行引擎", selection: $profile.backend) {
                     ForEach(AgentKind.allCases) { kind in Text(kind.title).tag(kind) }
                 }.pickerStyle(.segmented)
-                TextField("Bot 名称", text: $profile.name)
+                TextField("成员姓名", text: $profile.name)
+                Picker("组织角色", selection: $profile.identity.role) {
+                    ForEach(MemberRole.allCases) { role in Text(role.title).tag(role) }
+                }
+                TextField("专业职责", text: $profile.identity.specialty, prompt: Text("例如：后端开发、测试、项目规划"))
                 TextField("主机 / SSH 别名", text: $profile.host, prompt: Text("例如 dev-server 或 192.168.1.10"))
                 TextField("用户名（可选）", text: $profile.user)
                 TextField("端口（可选）", text: $profile.port, prompt: Text("留空使用 SSH 配置"))
@@ -36,7 +40,7 @@ struct ProfileEditor: View {
             HStack {
                 Spacer()
                 Button("取消") { close() }.keyboardShortcut(.cancelAction)
-                Button(isNew ? "创建 Bot" : "保存修改") {
+                Button(isNew ? "添加成员" : "保存修改") {
                     do { try save(profile); close() }
                     catch { self.error = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction)

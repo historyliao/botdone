@@ -3,6 +3,7 @@ import Combine
 
 @MainActor
 public final class SessionStore: ObservableObject {
+    public var executionGate: (() -> String?)?
     @Published public var draft = ""
     @Published public private(set) var profiles: [ServerProfile] = []
     @Published public private(set) var selectedID: UUID?
@@ -65,6 +66,13 @@ public final class SessionStore: ObservableObject {
         }
         profiles = [profile]
         selectedID = profile.id
+    }
+
+    public func confirmTaskOutcome() {
+        guard !running, !busy else { return }
+        taskUncertain = false
+        historyNotice = nil
+        status = connected ? "已连接" : "未连接"
     }
 
     public func snapshot() -> RuntimeSnapshot {
@@ -213,7 +221,7 @@ public final class SessionStore: ObservableObject {
                 diagnostics += "后端：" + agent + "\n"
             } else {
                 let initialized = try await client.request("initialize", .object([
-                    "clientInfo": .object(["name": .string("bots_macos"), "title": .string("bots"), "version": .string("0.4.0")])
+                    "clientInfo": .object(["name": .string("bots_macos"), "title": .string("bots"), "version": .string("0.5.0")])
                 ]))
                 try check(token)
                 try client.notify("initialized")
@@ -407,10 +415,14 @@ public final class SessionStore: ObservableObject {
     @discardableResult
     public func send(_ text: String) async -> Bool {
         guard connected, !locked else { return false }
+        if let reason = executionGate?() { errorMessage = reason; return false }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         guard text.utf8.count <= 256 * 1024 else { errorMessage = "单条输入请控制在 256 KB 以内。"; return false }
-        if let dsh { return await sendDSH(text, client: dsh) }
+        let identity = selectedProfile?.identity ?? MemberIdentity()
+        let context = identity.instructions.isEmpty ? "你的组织角色：\(identity.role.title)。专业职责：\(identity.specialty)。" : identity.instructions
+        let requestText = "[成员职责与项目约束]\n" + context + "\n[用户请求]\n" + text
+        if let dsh { return await sendDSH(text, requestText: requestText, client: dsh) }
         var accepted = false
         await operation { client, token in
             if self.threadID == nil {
@@ -425,7 +437,7 @@ public final class SessionStore: ObservableObject {
             self.status = "正在提交…"
             do {
                 let result = try await client.request("turn/start", .object([
-                    "threadId": .string(id), "input": .array([.object(["type": .string("text"), "text": .string(text)])])
+                    "threadId": .string(id), "input": .array([.object(["type": .string("text"), "text": .string(requestText)])])
                 ]))
                 try self.check(token)
                 guard let turn = result["turn"]["id"].string else { throw ClientError("远端没有返回任务 ID，请重连确认状态。") }
@@ -632,7 +644,7 @@ public final class SessionStore: ObservableObject {
         }
         status = "已连接"
     }
-    private func sendDSH(_ text: String, client: DshACPClient) async -> Bool {
+    private func sendDSH(_ text: String, requestText: String, client: DshACPClient) async -> Bool {
         let token = generation
         busy = true
         errorMessage = nil
@@ -658,7 +670,7 @@ public final class SessionStore: ObservableObject {
             }
             dshPrompt = Task { [weak self] in
                 do {
-                    let reason = try await client.prompt(sessionID: id, text: text)
+                    let reason = try await client.prompt(sessionID: id, text: requestText)
                     guard let self, self.generation == token else { return }
                     self.status = reason == "cancelled" ? "已停止" : (reason == "end_turn" ? "本轮结束" : "本轮结束 · " + reason)
                     self.finishDSH()

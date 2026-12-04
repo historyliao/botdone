@@ -20,6 +20,7 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
     public var backend: AgentKind = .codex
     public var dshPath = "dsh"
     public var dshProfile = "acp"
+    public var identity = MemberIdentity()
     public var configurationRevision = 1
     public var persistent = false
     public var supervisorPath = "~/.local/lib/bots/bots_supervisor.py"
@@ -37,7 +38,7 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, user, port, identityFile, codexPath, directory, lastThreadID
-        case backend, dshPath, dshProfile, lastDshSessionID, persistent, supervisorPath, configurationRevision
+        case backend, dshPath, dshProfile, lastDshSessionID, persistent, supervisorPath, configurationRevision, identity
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -50,6 +51,7 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         codexPath = try values.decode(String.self, forKey: .codexPath)
         directory = try values.decode(String.self, forKey: .directory)
         lastThreadID = try values.decodeIfPresent(String.self, forKey: .lastThreadID)
+        identity = try values.decodeIfPresent(MemberIdentity.self, forKey: .identity) ?? MemberIdentity()
         configurationRevision = try values.decodeIfPresent(Int.self, forKey: .configurationRevision) ?? 1
         persistent = try values.decodeIfPresent(Bool.self, forKey: .persistent) ?? false
         supervisorPath = try values.decodeIfPresent(String.self, forKey: .supervisorPath) ?? "~/.local/lib/bots/bots_supervisor.py"
