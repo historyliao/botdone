@@ -1,5 +1,7 @@
 # botdoned 自动部署与连接方案
 
+> 当前客户端采用 Web + Go Server + Electron；界面与业务迁移见[前后端架构](server-web-electron-design.md)。本文涉及原 Swift 客户端的说明保留为历史参考，远端 botdoned 的部署与执行边界继续适用。
+
 ## 确定的产品行为
 
 成员连接时自动通过 SSH 检查、安装和启动远端 botdoned，不再要求用户手动复制 Supervisor 脚本。SSH 是部署、状态查询、日志与重启的管理通道；对话、事件和审批通过 WebSocket 数据连接。移除独立 proxy 程序。默认仅监听远端回环地址，由 SSH 自身端口转发承载数据；配置私有网络可达的 WSS 地址时直接连接同一个守护进程。

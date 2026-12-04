@@ -1,5 +1,7 @@
 # BotDone：项目、固定成员与团队工作台
 
+> 当前客户端采用 Web + Go Server + Electron；界面与业务迁移见[前后端架构](server-web-electron-design.md)。本文涉及原 Swift 客户端的说明保留为历史参考，远端 botdoned 的部署与执行边界继续适用。
+
 当前执行方式已统一为自动部署的 botdoned 常驻连接；本文的成员/项目模型不变，最新连接与升级说明见[操作指南](persistent-connections-operations.md)。
 
 ## 产品模型

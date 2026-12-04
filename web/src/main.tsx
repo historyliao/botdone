@@ -1,0 +1,1202 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  LayoutDashboard,
+  FolderKanban,
+  Users,
+  Settings,
+  Plus,
+  ArrowUpRight,
+  MessageSquare,
+  ChevronRight,
+  Check,
+  X,
+  Cpu,
+} from "lucide-react";
+import { action, authenticate, request } from "./api";
+import { initial, labels, State, Member, Project, Runtime } from "./types";
+import "./style.css";
+import { Conversation } from "./Conversation";
+
+type Command = Record<string, unknown>;
+const newMember = (): Member => ({
+  id: "",
+  name: "",
+  host: "",
+  user: "",
+  port: "",
+  identityFile: "",
+  backend: "codex",
+  codexPath: "codex",
+  dshPath: "dsh",
+  dshProfile: "acp",
+  directory: "",
+  daemonURL: "",
+  identity: { role: "worker", specialty: "" },
+});
+const status = (value: string) => labels[value] ?? value;
+function App() {
+  const [state, setState] = useState<State>(initial),
+    [page, setPage] = useState("home"),
+    [memberID, setMemberID] = useState(""),
+    [projectID, setProjectID] = useState("");
+  const [error, setError] = useState(""),
+    [online, setOnline] = useState(false),
+    [modal, setModal] = useState<
+      "member" | "project" | "work" | "add-members" | null
+    >(null),
+    [member, setMember] = useState(newMember),
+    [saving, setSaving] = useState(false);
+  const [projectDraft, setProjectDraft] = useState({
+    name: "",
+    goal: "",
+    acceptance: "",
+    directory: "",
+    managerID: "",
+    workers: [] as string[],
+  });
+  const [returnProject, setReturnProject] = useState(false),
+    [additional, setAdditional] = useState<string[]>([]);
+  const [work, setWork] = useState({ title: "", detail: "", assigneeID: "" }),
+    [tab, setTab] = useState("overview"),
+    [runtimeID, setRuntimeID] = useState(""),
+    [management, setManagement] = useState(""),
+    [review, setReview] = useState<{
+      id: string;
+      accept: boolean;
+      note: string;
+    } | null>(null);
+  const loading = useRef(false),
+    dirty = useRef(false);
+  const refresh = async () => {
+    dirty.current = true;
+    if (loading.current) return;
+    loading.current = true;
+    try {
+      while (dirty.current) {
+        dirty.current = false;
+        setState(await request<State>("/api/state"));
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      loading.current = false;
+    }
+  };
+  useEffect(() => {
+    let disposed = false,
+      socket: WebSocket | undefined,
+      timer: ReturnType<typeof setTimeout>;
+    const connect = () => {
+      if (disposed) return;
+      socket = new WebSocket(
+        `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/events`,
+      );
+      socket.onopen = () => {
+        setOnline(true);
+        void refresh();
+      };
+      socket.onmessage = () => void refresh();
+      socket.onclose = () => {
+        setOnline(false);
+        if (!disposed) timer = setTimeout(connect, 1500);
+      };
+    };
+    void authenticate()
+      .then(() => {
+        if (!disposed) {
+          void refresh();
+          connect();
+        }
+      })
+      .catch((e) => setError(String(e)));
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      socket?.close();
+    };
+  }, []);
+  async function perform(command: Command) {
+    setError("");
+    try {
+      const result = await action(command);
+      await refresh();
+      return result;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return undefined;
+    }
+  }
+  async function save(command: Command, done: (result: unknown) => void) {
+    setSaving(true);
+    try {
+      const response = await perform(command);
+      if (response) done(response.result);
+    } finally {
+      setSaving(false);
+    }
+  }
+  const members = Object.values(state.members).filter(
+      (m) => !m.identity.projectID,
+    ),
+    projects = Object.values(state.projects),
+    currentProject = state.projects[projectID],
+    currentMember = state.members[memberID];
+  function openProject(p: Project) {
+    setProjectID(p.id);
+    setPage("project");
+    setTab("overview");
+    setRuntimeID(p.members.find((m) => m.id === p.managerID)?.runtimeID ?? "");
+  }
+  const header =
+    page === "home"
+      ? ["工作台", "团队的每一步，都清晰可见"]
+      : page === "projects"
+        ? ["项目", "把目标交给团队，一起推进"]
+        : page === "members"
+          ? ["团队成员", "固定的伙伴，不同的专业"]
+          : page === "project"
+            ? [currentProject?.name ?? "项目", currentProject?.directory ?? ""]
+            : page === "member"
+              ? [
+                  currentMember?.name ?? "成员",
+                  currentMember?.identity.specialty ?? "个人对话",
+                ]
+              : ["设置", "连接、数据与运行环境"];
+  const currentRuntimeID =
+    runtimeID ||
+    currentProject?.members.find((m) => m.id === currentProject.managerID)
+      ?.runtimeID ||
+    "";
+  const memberCard = (m: Member) => (
+    <button
+      className="card member-card"
+      key={m.id}
+      onClick={() => {
+        setMemberID(m.id);
+        setPage("member");
+      }}
+    >
+      <div className={`avatar ${m.identity.role}`}>
+        <Cpu size={22} />
+      </div>
+      <div>
+        <strong>{m.name}</strong>
+        <div className="muted small">
+          {m.identity.specialty || m.backend.toUpperCase()}
+        </div>
+      </div>
+      <span className="pill">{m.identity.role}</span>
+      <span className="muted small">
+        {state.runtimes[m.id]?.status ?? "未连接"}
+      </span>
+      <ChevronRight size={16} />
+    </button>
+  );
+  const projectCard = (p: Project) => (
+    <button
+      className="card project-card"
+      key={p.id}
+      onClick={() => openProject(p)}
+    >
+      <div className="row">
+        <FolderKanban size={21} />
+        <span className="pill">{status(p.status)}</span>
+      </div>
+      <h3>{p.name}</h3>
+      <p className="muted clamp">{p.goal}</p>
+      <div className="divider" />
+      <div className="row small muted">
+        <span>
+          {p.members.length} 名成员 ·{" "}
+          {p.items.filter((w) => w.status === "accepted").length}/
+          {p.items.length} 项交付
+        </span>
+        <ArrowUpRight size={16} />
+      </div>
+    </button>
+  );
+  function conversation(key: string) {
+    const m = state.members[key],
+      r = state.runtimes[key];
+    if (!m || !r) return <div className="empty">请选择一名成员开始对话。</div>;
+    return <Conversation key={key} member={m} runtime={r} perform={perform} />;
+  }
+  return (
+    <div className="app">
+      <aside>
+        <a className="brand" onClick={() => setPage("home")}>
+          <span className="brand-icon">b</span>botdone
+          <span className="brand-dot" />
+        </a>
+        <div className="workspace-tag">YOUR AGENT WORKSPACE</div>
+        <nav>
+          {(
+            [
+              ["home", "工作台", LayoutDashboard],
+              ["projects", "项目", FolderKanban],
+              ["members", "成员", Users],
+            ] as const
+          ).map(([key, title, Icon]) => (
+            <button
+              key={key}
+              className={
+                page === key || page === key.slice(0, -1) ? "active" : ""
+              }
+              onClick={() => setPage(key)}
+            >
+              <Icon size={18} />
+              {title}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-title">
+          项目空间
+          <button
+            className="icon-button"
+            title="新建项目"
+            onClick={() => setModal("project")}
+          >
+            <Plus size={16} />
+          </button>
+        </div>
+        <div className="project-nav">
+          {projects.map((p) => (
+            <button
+              className={
+                projectID === p.id && page === "project" ? "selected" : ""
+              }
+              key={p.id}
+              onClick={() => openProject(p)}
+            >
+              <span className="project-dot" />
+              {p.name}
+            </button>
+          ))}
+          {!projects.length && <span className="muted small">还没有项目</span>}
+        </div>
+        <div className="sidebar-bottom">
+          <button onClick={() => setPage("settings")}>
+            <Settings size={17} />
+            设置
+          </button>
+          <div className="connection">
+            <span className={online ? "online-dot" : "offline-dot"} />
+            {online ? "Server 已连接" : "等待 Server 连接"}
+          </div>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <div className="breadcrumb">
+            Workspace <ChevronRight size={13} /> {header[0]}
+          </div>
+          <div className="header-actions">
+            <button
+              onClick={() => {
+                setMember(newMember());
+                setModal("member");
+              }}
+            >
+              <Plus size={16} />
+              添加成员
+            </button>
+            <button className="primary" onClick={() => setModal("project")}>
+              <Plus size={16} />
+              新建项目
+            </button>
+          </div>
+        </header>
+        <div className="page">
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">BOTDONE / TEAM OPERATIONS</div>
+              <h1>{header[0]}</h1>
+              <p className="muted">{header[1]}</p>
+            </div>
+            <span className="pill">
+              {online ? "LIVE WORKSPACE" : "OFFLINE"}
+            </span>
+          </div>
+          {error && (
+            <div className="error" role="alert">
+              {error}
+              <button className="icon-button" onClick={() => setError("")}>
+                <X size={17} />
+              </button>
+            </div>
+          )}
+          {page === "home" && (
+            <>
+              <div className="stats">
+                {[
+                  ["团队成员", members.length, "每一位都有专长"],
+                  ["项目空间", projects.length, "目标与上下文独立"],
+                  [
+                    "待验收",
+                    projects
+                      .flatMap((p) => p.items)
+                      .filter(
+                        (w) =>
+                          w.status === "review" || w.status === "uncertain",
+                      ).length,
+                    "让交付有据可查",
+                  ],
+                  [
+                    "待审批",
+                    Object.values(state.runtimes).reduce(
+                      (n, r) => n + Object.keys(r.permissions).length,
+                      0,
+                    ),
+                    "执行权限由你掌握",
+                  ],
+                ].map(([title, value, note]) => (
+                  <div className="card stat" key={title}>
+                    <span className="muted">{title}</span>
+                    <strong>{value}</strong>
+                    <span className="muted small">{note}</span>
+                  </div>
+                ))}
+              </div>
+              <Section title="项目空间" action={() => setPage("projects")} />
+              <div className="grid">
+                {projects.map(projectCard)}
+                <button
+                  className="create-card"
+                  onClick={() => setModal("project")}
+                >
+                  <Plus size={25} />
+                  <strong>开启一个新目标</strong>
+                  <span>创建项目，组建执行团队</span>
+                </button>
+              </div>
+              <Section title="你的团队" action={() => setPage("members")} />
+              <div className="list">
+                {members.slice(0, 5).map(memberCard)}
+                {!members.length && (
+                  <div className="empty">
+                    添加第一位成员，配置 Codex 或 DSH 执行环境。
+                  </div>
+                )}
+              </div>
+              <Section title="需要处理" />
+              {projects.flatMap((p) =>
+                p.items
+                  .filter(
+                    (w) => w.status === "review" || w.status === "uncertain",
+                  )
+                  .map((w) => (
+                    <button
+                      className="attention"
+                      key={w.id}
+                      onClick={() => {
+                        openProject(p);
+                        setTab("work");
+                      }}
+                    >
+                      <Check size={18} />
+                      {p.name} · {w.title}
+                      <span className="pill">{status(w.status)}</span>
+                    </button>
+                  )),
+              )}
+              {Object.values(state.runtimes)
+                .filter((r) => Object.keys(r.permissions).length)
+                .map((r) => (
+                  <button
+                    className="attention"
+                    key={r.id}
+                    onClick={() => {
+                      const m = state.members[r.id];
+                      if (m.identity.projectID) {
+                        openProject(state.projects[m.identity.projectID]);
+                        setRuntimeID(m.id);
+                        setTab("chat");
+                      } else {
+                        setMemberID(m.id);
+                        setPage("member");
+                      }
+                    }}
+                  >
+                    <MessageSquare size={18} />
+                    {state.members[r.id]?.name} 等待审批
+                    <ArrowUpRight size={16} />
+                  </button>
+                ))}
+            </>
+          )}
+          {page === "projects" && (
+            <div className="grid">
+              {projects.map(projectCard)}
+              <button
+                className="create-card"
+                onClick={() => setModal("project")}
+              >
+                <Plus />
+                新建项目
+              </button>
+            </div>
+          )}
+          {page === "members" && (
+            <div className="list">
+              {members.map(memberCard)}
+              {!members.length && (
+                <div className="empty">
+                  团队成员长期存在，可以参与不同项目。
+                </div>
+              )}
+            </div>
+          )}
+          {page === "member" && currentMember && (
+            <>
+              <div className="toolbar">
+                <span className="pill">{currentMember.identity.role}</span>
+                <span className="muted">
+                  {currentMember.backend.toUpperCase()} · {currentMember.host}
+                </span>
+                <div className="spacer" />
+                <button
+                  onClick={() => {
+                    setMember(currentMember);
+                    setModal("member");
+                  }}
+                >
+                  编辑成员
+                </button>
+                <button
+                  onClick={() =>
+                    void perform({ type: "delete-member", id: memberID }).then(
+                      (r) => {
+                        if (r) setPage("members");
+                      },
+                    )
+                  }
+                >
+                  删除成员
+                </button>
+              </div>
+              {conversation(memberID)}
+            </>
+          )}
+          {page === "project" && currentProject && (
+            <>
+              <div className="tabs">
+                {[
+                  ["overview", "概览"],
+                  ["work", "工作项"],
+                  ["chat", "团队对话"],
+                ].map(([key, title]) => (
+                  <button
+                    className={tab === key ? "active" : ""}
+                    key={key}
+                    onClick={() => setTab(key)}
+                  >
+                    {title}
+                  </button>
+                ))}
+                <div className="spacer" />
+                <span className="pill">{status(currentProject.status)}</span>
+              </div>
+              {tab === "overview" && (
+                <>
+                  <div className="two-column">
+                    <div className="card prose">
+                      <h3>任务目标</h3>
+                      <p>{currentProject.goal}</p>
+                      <h3>验收条件</h3>
+                      <p>{currentProject.acceptance}</p>
+                      <h3>工作目录</h3>
+                      <code>{currentProject.directory}</code>
+                    </div>
+                    <div className="card prose">
+                      <h3>项目团队</h3>
+                      <button
+                        onClick={() => {
+                          setAdditional([]);
+                          setModal("add-members");
+                        }}
+                      >
+                        添加 worker
+                      </button>
+                      {currentProject.members.map((m) => (
+                        <button
+                          className="team-row"
+                          key={m.runtimeID}
+                          onClick={() => {
+                            setRuntimeID(m.runtimeID);
+                            setTab("chat");
+                          }}
+                        >
+                          <span className="avatar small-avatar">
+                            <Cpu size={17} />
+                          </span>
+                          <strong>{m.name}</strong>
+                          <span className="pill">{m.role}</span>
+                        </button>
+                      ))}
+                      <h3>项目状态</h3>
+                      <div className="wrap">
+                        {["active", "completed", "archived"].map((value) => (
+                          <button
+                            key={value}
+                            onClick={() =>
+                              void perform({
+                                type: "project-status",
+                                id: projectID,
+                                status: value,
+                              })
+                            }
+                          >
+                            {status(value)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <Section title="项目动态" />
+                  <div className="card activity">
+                    {[...currentProject.activity].reverse().map((item) => (
+                      <div key={item.id}>
+                        <span className="project-dot" />
+                        {item.text}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              {tab === "work" && (
+                <>
+                  <div className="toolbar">
+                    <p className="muted">
+                      用户确认分派，Agent 执行，交付后验收。
+                    </p>
+                    <div className="spacer" />
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        setWork({ title: "", detail: "", assigneeID: "" });
+                        setModal("work");
+                      }}
+                    >
+                      <Plus size={16} />
+                      添加工作项
+                    </button>
+                  </div>
+                  <div className="list">
+                    {currentProject.items.map((w) => (
+                      <div className="card work-card" key={w.id}>
+                        <div className="row">
+                          <h3>{w.title}</h3>
+                          <span className="pill">{status(w.status)}</span>
+                        </div>
+                        <p className="muted">{w.detail}</p>
+                        <p className="small">
+                          负责人：
+                          {
+                            currentProject.members.find(
+                              (b) => b.id === w.assigneeID,
+                            )?.name
+                          }
+                        </p>
+                        {w.note && <p className="note">{w.note}</p>}
+                        <div className="wrap">
+                          <button
+                            disabled={!w.actions?.includes("dispatch")}
+                            onClick={() =>
+                              void perform({
+                                type: "dispatch",
+                                projectID,
+                                id: w.id,
+                              })
+                            }
+                          >
+                            分派执行
+                          </button>
+                          <button
+                            disabled={!w.actions?.includes("review")}
+                            onClick={() =>
+                              setReview({ id: w.id, accept: true, note: "" })
+                            }
+                          >
+                            验收通过
+                          </button>
+                          <button
+                            disabled={!w.actions?.includes("review")}
+                            onClick={() =>
+                              setReview({ id: w.id, accept: false, note: "" })
+                            }
+                          >
+                            退回
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    {!currentProject.items.length && (
+                      <div className="empty">
+                        把项目目标拆成可分派、可验收的工作项。
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+              {tab === "chat" && (
+                <>
+                  <div className="toolbar">
+                    <label>
+                      项目成员
+                      <select
+                        value={currentRuntimeID}
+                        onChange={(e) => setRuntimeID(e.target.value)}
+                      >
+                        {currentProject.members.map((m) => (
+                          <option value={m.runtimeID} key={m.runtimeID}>
+                            {m.name} · {m.role}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className="muted small">项目会话独立于个人对话</span>
+                  </div>
+                  {conversation(currentRuntimeID)}
+                </>
+              )}
+            </>
+          )}
+          {page === "settings" && (
+            <div className="card prose">
+              <h3>运行架构</h3>
+              <p>
+                浏览器和 Electron 使用同一 Web 界面；业务、SQLite、SSH 与远端
+                Agent 连接由 Server 管理。
+              </p>
+              <h3>服务管理</h3>
+              <Field title="成员环境">
+                <select
+                  value={memberID}
+                  onChange={(e) => setMemberID(e.target.value)}
+                >
+                  <option value="">选择成员</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} · {m.host}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div className="wrap">
+                {[
+                  ["service-status", "状态"],
+                  ["service-logs", "日志"],
+                  ["service-restart", "空闲重启"],
+                ].map(([type, title]) => (
+                  <button
+                    key={type}
+                    onClick={() =>
+                      void perform({ type, id: memberID }).then((r) => {
+                        if (r) setManagement(String(r.result));
+                      })
+                    }
+                  >
+                    {title}
+                  </button>
+                ))}
+              </div>
+              <pre>{management}</pre>
+              <h3>持久化与连接</h3>
+              <p>
+                业务数据：~/.botdone/server.sqlite。远端执行节点：~/.botdone/botdoned。SSH
+                配置和密钥属于 Server 所在机器；浏览器不保存它们。
+              </p>
+            </div>
+          )}
+        </div>
+        <footer>
+          <span>botdone · An organized team of agents</span>
+          <span>UI → Server → botdoned</span>
+        </footer>
+      </main>
+      {modal && (
+        <Modal
+          title={
+            modal === "member"
+              ? member.id
+                ? "编辑成员"
+                : "添加成员"
+              : modal === "project"
+                ? "新建项目"
+                : modal === "add-members"
+                  ? "添加项目成员"
+                  : "添加工作项"
+          }
+          close={() => setModal(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (modal === "member")
+                void save({ type: "save-member", member }, (id) => {
+                  if (returnProject) {
+                    setProjectDraft({ ...projectDraft, managerID: String(id) });
+                    setReturnProject(false);
+                    setModal("project");
+                  } else setModal(null);
+                });
+              else if (modal === "project")
+                void save(
+                  {
+                    type: "create-project",
+                    project: { ...projectDraft, workers: undefined },
+                    workers: projectDraft.workers,
+                  },
+                  (id) => {
+                    setModal(null);
+                    setProjectID(String(id));
+                    setPage("project");
+                    setTab("overview");
+                    setRuntimeID("");
+                    setProjectDraft({
+                      name: "",
+                      goal: "",
+                      acceptance: "",
+                      directory: "",
+                      managerID: "",
+                      workers: [],
+                    });
+                  },
+                );
+              else if (modal === "add-members")
+                void save(
+                  { type: "add-members", projectID, workers: additional },
+                  () => setModal(null),
+                );
+              else
+                void save({ type: "add-work", projectID, work }, () =>
+                  setModal(null),
+                );
+            }}
+          >
+            {modal === "member" && (
+              <>
+                <div className="form-grid">
+                  <Field title="成员姓名">
+                    <input
+                      required
+                      value={member.name}
+                      onChange={(e) =>
+                        setMember({ ...member, name: e.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field title="组织角色">
+                    <select
+                      value={member.identity.role}
+                      onChange={(e) =>
+                        setMember({
+                          ...member,
+                          identity: {
+                            ...member.identity,
+                            role: e.target.value,
+                          },
+                        })
+                      }
+                    >
+                      <option>worker</option>
+                      <option>manager</option>
+                    </select>
+                  </Field>
+                </div>
+                <Field title="专业职责">
+                  <input
+                    value={member.identity.specialty}
+                    onChange={(e) =>
+                      setMember({
+                        ...member,
+                        identity: {
+                          ...member.identity,
+                          specialty: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="后端开发、测试、项目规划…"
+                  />
+                </Field>
+                <div className="form-grid">
+                  <Field title="运行引擎">
+                    <select
+                      value={member.backend}
+                      onChange={(e) =>
+                        setMember({ ...member, backend: e.target.value })
+                      }
+                    >
+                      <option value="codex">Codex</option>
+                      <option value="dsh">DSH</option>
+                    </select>
+                  </Field>
+                  <Field title="主机 / SSH 别名">
+                    <input
+                      required
+                      value={member.host}
+                      onChange={(e) =>
+                        setMember({ ...member, host: e.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field title="用户名">
+                    <input
+                      value={member.user}
+                      onChange={(e) =>
+                        setMember({ ...member, user: e.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field title="端口">
+                    <input
+                      value={member.port}
+                      onChange={(e) =>
+                        setMember({ ...member, port: e.target.value })
+                      }
+                      placeholder="使用 SSH 配置"
+                    />
+                  </Field>
+                </div>
+                <Field title="私钥路径">
+                  <input
+                    value={member.identityFile}
+                    onChange={(e) =>
+                      setMember({ ...member, identityFile: e.target.value })
+                    }
+                    placeholder="Server 所在机器上的路径"
+                  />
+                </Field>
+                <Field title="Codex 路径">
+                  <input
+                    value={member.codexPath}
+                    onChange={(e) =>
+                      setMember({ ...member, codexPath: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field title="DSH 路径">
+                  <input
+                    value={member.dshPath}
+                    onChange={(e) =>
+                      setMember({ ...member, dshPath: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field title="DSH profile">
+                  <input
+                    value={member.dshProfile}
+                    onChange={(e) =>
+                      setMember({ ...member, dshProfile: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field title="远端工作目录">
+                  <input
+                    required
+                    value={member.directory}
+                    onChange={(e) =>
+                      setMember({ ...member, directory: e.target.value })
+                    }
+                    placeholder="/data/project"
+                  />
+                </Field>
+                <Field title="botdoned 私网 WSS 地址（可选）">
+                  <input
+                    value={member.daemonURL}
+                    onChange={(e) =>
+                      setMember({ ...member, daemonURL: e.target.value })
+                    }
+                    placeholder="留空自动建立 SSH 隧道"
+                  />
+                </Field>
+              </>
+            )}
+            {modal === "project" && (
+              <>
+                <Field title="项目名称">
+                  <input
+                    required
+                    value={projectDraft.name}
+                    onChange={(e) =>
+                      setProjectDraft({ ...projectDraft, name: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field title="任务目标">
+                  <textarea
+                    required
+                    value={projectDraft.goal}
+                    onChange={(e) =>
+                      setProjectDraft({ ...projectDraft, goal: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field title="验收条件">
+                  <textarea
+                    required
+                    value={projectDraft.acceptance}
+                    onChange={(e) =>
+                      setProjectDraft({
+                        ...projectDraft,
+                        acceptance: e.target.value,
+                      })
+                    }
+                  />
+                </Field>
+                <Field title="远端工作目录">
+                  <input
+                    required
+                    value={projectDraft.directory}
+                    onChange={(e) =>
+                      setProjectDraft({
+                        ...projectDraft,
+                        directory: e.target.value,
+                      })
+                    }
+                    placeholder="绝对路径"
+                  />
+                </Field>
+                <Field title="负责人">
+                  <select
+                    required
+                    value={projectDraft.managerID}
+                    onChange={(e) =>
+                      setProjectDraft({
+                        ...projectDraft,
+                        managerID: e.target.value,
+                      })
+                    }
+                  >
+                    <option value="">选择 manager</option>
+                    {members
+                      .filter((m) => m.identity.role === "manager")
+                      .map((m) => (
+                        <option value={m.id} key={m.id}>
+                          {m.name} · {m.host}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+                <div className="hint">
+                  没有
+                  manager？先在成员页添加或修改成员角色，关闭此窗口会保留项目草稿。
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const draft = newMember();
+                    draft.identity.role = "manager";
+                    setMember(draft);
+                    setReturnProject(true);
+                    setModal("member");
+                  }}
+                >
+                  添加 manager
+                </button>
+                <Field title="参与成员">
+                  {members
+                    .filter((m) => m.identity.role === "worker")
+                    .map((m) => (
+                      <label className="checkbox" key={m.id}>
+                        <input
+                          type="checkbox"
+                          checked={projectDraft.workers.includes(m.id)}
+                          onChange={(e) =>
+                            setProjectDraft({
+                              ...projectDraft,
+                              workers: e.target.checked
+                                ? [...projectDraft.workers, m.id]
+                                : projectDraft.workers.filter(
+                                    (key) => key !== m.id,
+                                  ),
+                            })
+                          }
+                        />
+                        {m.name}
+                        <span className="muted">{m.host}</span>
+                      </label>
+                    ))}
+                </Field>
+              </>
+            )}
+            {modal === "add-members" && (
+              <Field title="选择 worker">
+                {members
+                  .filter(
+                    (m) =>
+                      m.identity.role === "worker" &&
+                      !currentProject?.members.some((b) => b.id === m.id),
+                  )
+                  .map((m) => (
+                    <label className="checkbox" key={m.id}>
+                      <input
+                        type="checkbox"
+                        checked={additional.includes(m.id)}
+                        onChange={(e) =>
+                          setAdditional(
+                            e.target.checked
+                              ? [...additional, m.id]
+                              : additional.filter((key) => key !== m.id),
+                          )
+                        }
+                      />
+                      {m.name}
+                      <span className="muted">{m.host}</span>
+                    </label>
+                  ))}
+              </Field>
+            )}
+            {modal === "work" && (
+              <>
+                <Field title="工作项名称">
+                  <input
+                    required
+                    value={work.title}
+                    onChange={(e) =>
+                      setWork({ ...work, title: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field title="要求与验收条件">
+                  <textarea
+                    required
+                    value={work.detail}
+                    onChange={(e) =>
+                      setWork({ ...work, detail: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field title="执行成员">
+                  <select
+                    required
+                    value={work.assigneeID}
+                    onChange={(e) =>
+                      setWork({ ...work, assigneeID: e.target.value })
+                    }
+                  >
+                    <option value="">选择 worker</option>
+                    {currentProject?.members
+                      .filter((m) => m.role === "worker")
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+              </>
+            )}
+            {error && <div className="error">{error}</div>}
+            <div className="modal-actions">
+              <button type="button" onClick={() => setModal(null)}>
+                取消
+              </button>
+              <button className="primary" disabled={saving}>
+                {saving ? "保存中…" : modal === "project" ? "创建项目" : "保存"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {review && (
+        <Modal
+          title={review.accept ? "验收通过" : "退回工作项"}
+          close={() => setReview(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save(
+                {
+                  type: "review",
+                  projectID,
+                  id: review.id,
+                  accept: review.accept,
+                  text: review.note,
+                },
+                () => setReview(null),
+              );
+            }}
+          >
+            <Field title="验收证据 / 退回原因">
+              <textarea
+                required
+                value={review.note}
+                onChange={(e) => setReview({ ...review, note: e.target.value })}
+              />
+            </Field>
+            {error && <div className="error">{error}</div>}
+            <div className="modal-actions">
+              <button className="primary" disabled={saving}>
+                确认
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+function Section({ title, action }: { title: string; action?: () => void }) {
+  return (
+    <div className="section">
+      <h2>{title}</h2>
+      {action && (
+        <button className="text-button" onClick={action}>
+          查看全部
+          <ArrowUpRight size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+function Field({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="field">
+      <span>{title}</span>
+      {children}
+    </label>
+  );
+}
+function Modal({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className="overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <section
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <div className="modal-heading">
+          <h2>{title}</h2>
+          <button type="button" className="icon-button" onClick={close}>
+            <X size={19} />
+          </button>
+        </div>
+        {children}
+      </section>
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

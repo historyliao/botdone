@@ -1,5 +1,7 @@
 # botdoned 自动部署与远端运维
 
+> 当前客户端采用 Web + Go Server + Electron；界面与业务迁移见[前后端架构](server-web-electron-design.md)。本文涉及原 Swift 客户端的说明保留为历史参考，远端 botdoned 的部署与执行边界继续适用。
+
 ## 连接与职责
 
 ```text
