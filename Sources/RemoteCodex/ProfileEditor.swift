@@ -26,12 +26,9 @@ struct ProfileEditor: View {
                 TextField("私钥路径（可选）", text: $profile.identityFile, prompt: Text("例如 ~/.ssh/id_ed25519"))
                 TextField("远端可执行路径", text: Binding(get: { profile.executablePath }, set: { profile.executablePath = $0 }), prompt: Text(profile.backend == .codex ? "codex 或绝对路径" : "dsh 或绝对路径"))
                 if profile.backend == .dsh { TextField("DSH profile", text: $profile.dshProfile) }
-                Toggle("远端常驻执行", isOn: $profile.persistent)
-                if profile.persistent {
-                    TextField("Supervisor 脚本路径", text: $profile.supervisorPath)
-                    Text("需先在远端安装并启动 bots-supervisor。退出本客户端只暂离，任务可继续运行。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                TextField("Supervisor 脚本路径", text: $profile.supervisorPath)
+                Text("需先在远端安装并启动 bots-supervisor。退出本客户端只暂离，任务继续由远端服务管理。")
+                    .font(.caption).foregroundStyle(.secondary)
                 TextField("远端工作目录", text: $profile.directory, prompt: Text("例如 /data/lyy/project"))
             }.textFieldStyle(.roundedBorder)
             Text("使用系统 ~/.ssh/config、密钥和 ssh-agent。首次连接请先在终端 SSH 登录并核对主机指纹；当前版本不支持交互式密码或 MFA。远端需已安装所选 Agent 并配置好模型服务。DSH 使用 ACP profile，实际权限由远端配置决定。")

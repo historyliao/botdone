@@ -90,15 +90,15 @@ class Peer:
 
 
 class Runner:
-    def __init__(self, service, bot, spec):
+    def __init__(self, service, bot, spec, resume_session=None, task_uncertain=False):
         self.service, self.bot, self.spec = service, bot, spec
         self.run = str(uuid.uuid4())
         self.seq = 0
         previous = service.journal.previous(bot, spec)
-        self.session = previous.get("sessionId")
+        self.session = previous.get("sessionId") if previous else resume_session
         self.config = previous.get("configOptions", [])
         self.model = previous.get("model", "")
-        self.uncertain = previous.get("running", False) or previous.get("uncertain", False)
+        self.uncertain = (previous.get("running", False) or previous.get("uncertain", False)) if previous else task_uncertain
         self.running, self.turn, self.dead = False, None, False
         self.pending, self.permissions, self.peers = {}, {}, set()
         self.owner = None
@@ -344,7 +344,10 @@ class Service:
             if runner is None or runner.dead:
                 if runner:
                     await runner.stop(force=True)
-                runner = Runner(self, bot, spec)
+                resume_session = params.get("resumeSessionId")
+                if resume_session is not None and (not isinstance(resume_session, str) or not resume_session or len(resume_session) > 4096):
+                    raise ValueError("Invalid saved session identity")
+                runner = Runner(self, bot, spec, resume_session, params.get("taskUncertain") is True)
                 self.runners[bot] = runner
             try:
                 await asyncio.shield(runner.ready)

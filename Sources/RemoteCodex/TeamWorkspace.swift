@@ -80,7 +80,7 @@ struct TeamWorkspace: View {
                     Text("~/Library/Application Support/RemoteCodex/bots.sqlite").textSelection(.enabled)
                     Text("成员、项目、工作项、消息与草稿保存在 SQLite。服务器模型凭据和私钥内容不保存在这里。")
                     Text("远端常驻执行").font(.headline)
-                    Text("成员配置可选择常驻模式。需要先在服务器部署 bots-supervisor；暂离或退出后任务继续，权限申请不会自动放行。")
+                    Text("所有成员统一通过远端常驻服务运行。需先在服务器部署 bots-supervisor；暂离或退出后任务继续，权限申请不会自动放行。")
                     Link("查看部署说明", destination: URL(string: "https://github.com/historyliao/bots/blob/main/docs/persistent-connections-operations.md")!)
                     Text("协作边界").font(.headline)
                     Text("同一成员一次执行一项工作；同项目共享目录串行执行。项目参与配置与个人会话隔离。第一版由用户确认分派和验收，manager 提供规划建议。")

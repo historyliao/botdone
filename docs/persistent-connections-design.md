@@ -2,6 +2,8 @@
 
 状态：三个阶段已实现，使用与部署见 [操作指南](persistent-connections-operations.md)。本文件保留实施前设计依据；实际本地存储采用每 Bot 会话视图快照，未拆分为下文列出的全部逻辑表。现状依据为 main 的 `7db2682`；下文类型、表和管理方法属于设计描述，实际接口以代码和操作指南为准，不代表 Codex 或 ACP 自身提供了 bots 管理协议。
 
+本文保留分阶段实施时的历史设计。当前产品已删除直接模式，唯一连接链路为 Mac → SSH → proxy → Unix Socket → Supervisor → Codex / DSH；以[当前操作指南](persistent-connections-operations.md)为准。
+
 ## 1. 目标与交付边界
 
 “持久连接”分为三个层次，分别验收：

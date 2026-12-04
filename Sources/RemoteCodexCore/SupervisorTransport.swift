@@ -14,28 +14,34 @@ public final class SupervisorTransport: Transport {
     private var parser = JSONLines()
     private var lease: String?
     private var closed = false
+    private var previousTaskUncertain = false
     private var requestedRun: String?
     private var requestedSequence = 0
     private var attachmentSequence = 0
 
     public init(profile: ServerProfile, transport: (any Transport)? = nil) throws {
         self.profile = profile
-        self.rpc = RPCClient(transport: try transport ?? ProcessTransport(arguments: profile.supervisorArguments()), jsonRPC2: true)
+        self.rpc = RPCClient(transport: try transport ?? ProcessTransport(arguments: profile.sshArguments()), jsonRPC2: true)
     }
 
-    public func restoreCursor(runID: String?, sequence: Int) {
+    public func restoreCursor(runID: String?, sequence: Int, taskUncertain: Bool = false) {
+        previousTaskUncertain = taskUncertain
         requestedRun = runID
         requestedSequence = sequence
     }
 
     public func start() throws {
         rpc.onDiagnostic = { [weak self] in self?.onDiagnostic?($0) }
-        rpc.onDisconnect = { [weak self] message in self?.onExit?(message) }
+        rpc.onDisconnect = { [weak self] message in
+            self?.onExit?("远端常驻服务连接已断开：" + message + "\n请确认服务器已安装并启动 bots-supervisor，且脚本路径正确。")
+        }
         rpc.onNotification = { [weak self] method, params in self?.receive(method, params) }
         try rpc.start()
         attachment = Task {
             let result = try await rpc.request("bots/attach", .object([
                 "version": .number(1), "botId": .string(profile.id.uuidString),
+                "resumeSessionId": profile.recentSessionID.map(JSON.string) ?? .null,
+                "taskUncertain": .bool(previousTaskUncertain),
                 "spec": .object(["backend": .string(profile.backend.rawValue), "executable": .string(profile.executablePath),
                                  "cwd": .string(profile.directory), "profile": .string(profile.dshProfile)])
             ]))

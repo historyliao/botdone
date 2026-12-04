@@ -34,12 +34,10 @@ struct ContentView: View {
                     Text(store.selectedProfile?.identity.role.title ?? "worker").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if store.connected {
-                        Button(store.selectedProfile?.persistent == true ? "暂离" : "断开") {
+                        Button("暂离") {
                             let runtime = store; Task { await runtime.disconnectGracefully() }
-                        }.disabled(store.busy || (store.running && store.selectedProfile?.persistent != true))
-                        if store.selectedProfile?.persistent == true {
-                            Button("停止 Bot") { let runtime = store; Task { await runtime.stopBot() } }.disabled(store.locked)
-                        }
+                        }.disabled(store.busy)
+                        Button("停止 Bot") { let runtime = store; Task { await runtime.stopBot() } }.disabled(store.locked)
                     } else {
                         Button("连接成员") { let runtime = store; Task { await runtime.connect() } }.disabled(store.busy)
                     }
@@ -196,7 +194,7 @@ struct ContentView: View {
                     .disabled(!store.connected || store.locked || store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            Text(store.selectedProfile?.persistent == true ? "远端常驻 · 暂离后任务继续 · 停止 Bot 需先结束任务" : (store.backend == .dsh ? "DSH ACP · 更新已提交消息 · 权限由远端 profile 决定" : "Codex · workspace-write 沙箱 · 按需审批"))
+            Text("远端常驻 · 暂离后任务继续 · 停止 Bot 需先结束任务")
                 .font(.caption2).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(16).background(.background)
     }

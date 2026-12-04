@@ -29,7 +29,7 @@ public final class SessionStore: ObservableObject {
     private var historyEvents: [(String, JSON)] = []
     private var generation = UUID()
     private var remoteStopped = false
-    public var requiresRemoteStop: Bool { selectedProfile?.persistent == true && !remoteStopped && (supervisorRunID != nil || supervisor != nil) }
+    public var requiresRemoteStop: Bool { !remoteStopped && (supervisorRunID != nil || supervisor != nil) }
     private var supervisor: SupervisorTransport?
     private var supervisorRunID: String?
     private var supervisorSequence = 0
@@ -51,8 +51,7 @@ public final class SessionStore: ObservableObject {
     public init(storage: ProfileStorage = ProfileStorage(), makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
         self.makeTransport = makeTransport ?? { profile in
-            if profile.persistent { return try SupervisorTransport(profile: profile) }
-            return try ProcessTransport(arguments: profile.sshArguments())
+            try SupervisorTransport(profile: profile)
         }
         do { profiles = try storage.load(); selectedID = profiles.first?.id }
         catch { errorMessage = "配置读取失败：\(error.localizedDescription)" }
@@ -61,8 +60,7 @@ public final class SessionStore: ObservableObject {
     public init(profile: ServerProfile, storage: ProfileStorage, makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
         self.makeTransport = makeTransport ?? { profile in
-            if profile.persistent { return try SupervisorTransport(profile: profile) }
-            return try ProcessTransport(arguments: profile.sshArguments())
+            try SupervisorTransport(profile: profile)
         }
         profiles = [profile]
         selectedID = profile.id
@@ -190,7 +188,7 @@ public final class SessionStore: ObservableObject {
             try profile.validate()
             let transport = try makeTransport(profile)
             supervisor = transport as? SupervisorTransport
-            supervisor?.restoreCursor(runID: supervisorRunID, sequence: supervisorSequence)
+            supervisor?.restoreCursor(runID: supervisorRunID, sequence: supervisorSequence, taskUncertain: taskUncertain)
             let client = RPCClient(transport: transport, jsonRPC2: profile.backend == .dsh)
             if profile.backend == .dsh { dsh = DshACPClient(rpc: client) }
             rpc = client
@@ -250,7 +248,7 @@ public final class SessionStore: ObservableObject {
             disconnect(preserveIntent: true)
             errorMessage = error.localizedDescription
             status = "连接失败"
-            if profile.persistent { scheduleReconnect(error.localizedDescription) }
+            scheduleReconnect(error.localizedDescription)
         }
     }
 
@@ -713,6 +711,9 @@ public final class SessionStore: ObservableObject {
         }
     }
     private func applySupervisorState(_ state: JSON) {
+        if let message = state["diagnostic"].string, !message.isEmpty, !diagnostics.contains(message) {
+            diagnostics = String((diagnostics + "\n" + message).suffix(32768))
+        }
         let id = state["sessionId"].string
         if let old = threadID, old != id { sessionViews[old] = timeline }
         if threadID != id { timeline = id.flatMap { sessionViews[$0] } ?? Timeline() }
@@ -756,27 +757,6 @@ public final class SessionStore: ObservableObject {
     @discardableResult
     public func disconnectGracefully(force: Bool = false) async -> Bool {
         guard !busy || force else { return false }
-        let token = generation
-        if supervisor != nil { disconnect(); return true }
-        if dsh != nil {
-            if running {
-                await stop()
-                let deadline = Date().addingTimeInterval(10)
-                while running && generation == token && Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
-                guard generation == token else { return false }
-                if running && !force { errorMessage = "任务取消尚未确认，请稍后重试断开。"; return false }
-            }
-            if let dsh, dsh.canClose {
-                busy = true
-                status = "正在关闭会话…"
-                do { try await dsh.closeSession() }
-                catch {
-                    guard generation == token else { return false }
-                    if !force { busy = false; status = "关闭失败"; errorMessage = error.localizedDescription; return false }
-                }
-                guard generation == token else { return false }
-            }
-        }
         disconnect()
         return true
     }

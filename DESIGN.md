@@ -6,7 +6,7 @@
 
 TeamStore 持有团队个人 BotsStore 及每个项目的 BotsStore；各作用域下仍由 SessionStore 独立管理执行。成员加入项目时生成独立运行身份和配置快照，不复用个人会话。项目参与者须同 SSH 环境，发送前校验跨项目成员忙闲和共享目录串行约束。工作项经用户分派，后端完成后待验收，不自动宣称验收通过。失败或重启后未确认任务不自动重发。
 
-项目和个人对话复用工具记录、停止、审批、缓存及常驻恢复；切换页面不关闭后台运行实例。退出应用经 TeamStore 汇总全部作用域，再按模式关闭或暂离。
+项目和个人对话复用工具记录、停止、审批、缓存及常驻恢复；切换页面不关闭后台运行实例。退出应用经 TeamStore 汇总全部作用域，统一暂离。
 
 ## 架构
 
@@ -23,8 +23,11 @@ TeamStore：项目、固定成员、工作项、分派/验收
                      │
 RPCClient：逐行 JSON、双向请求、按后端选择 JSON-RPC 2.0 信封
                      │
-ProcessTransport：/usr/bin/ssh 子进程、独立 stdout/stderr
+SupervisorTransport：包装 bots/* 管理协议
                      │
+ProcessTransport：/usr/bin/ssh -> 远端 proxy（每次连接启动）
+                     │ Unix Socket
+Python Supervisor：独立常驻、进程管理、事件日志、审批
                      ├─ codex app-server --listen stdio://
                      └─ dsh --profile acp
 ```
@@ -39,7 +42,7 @@ ServerProfile 增加 backend、dshPath、dshProfile 和 lastDshSessionID。旧�
 
 可执行路径为绝对路径时，将其父目录加入远端 PATH，以支持 nvm 的 env node 启动脚本。主机、用户名、端口、profile 和路径均校验，远端命令参数使用 POSIX 单引号转义。
 
-存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 4` 标记当前结构；建表、JSON 迁移及版本标记在同一事务内完成。配置以 upsert 和按 ID 删除事务更新，保留关联缓存；runtime_cache 保存每个 Bot 的会话视图、草稿、在线及结果待确认快照，app_state 保存选中项。v1/v2/v3 升级前分别写入对应版本的 .vN-backup。后台串行执行器批量写缓存，退出前刷新，重启限并发恢复原在线 Bot。失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。v4 metadata 保存角色、职责与项目作用域，project_records 保存项目、成员绑定、工作项和活动；加入项目时运行配置及项目记录同事务保存。
+存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 5` 标记当前结构；建表、JSON 迁移及版本标记在同一事务内完成。配置以 upsert 和按 ID 删除事务更新，保留关联缓存；runtime_cache 保存每个 Bot 的会话视图、草稿、在线及结果待确认快照，app_state 保存选中项。v1/v2/v3/v4 升级前分别写入对应版本的 .vN-backup。后台串行执行器批量写缓存，退出前刷新，重启限并发恢复原在线 Bot。失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。v4 metadata 保存角色、职责与项目作用域，project_records 保存项目、成员绑定、工作项和活动；加入项目时运行配置及项目记录同事务保存。
 
 ## Codex 生命周期
 
@@ -65,7 +68,7 @@ DSH resume 只恢复上下文，不回放历史。客户端给出明确提示，
 
 所有异步回调检查连接代际；断线使待处理 RPC 失败并清理任务与审批。用户输入在 DSH 本地提交后显示，断线不自动重发。未知后端请求返回错误，不在 Mac 上执行远端工具。
 
-直接模式正常断开 DSH 时先取消活动任务、等待结算、关闭会话，再结束 SSH；关闭失败保留可见错误。强制退出允许有界等待后回收本客户端创建的 SSH 子进程，不查杀其他 Agent。直接模式下两个后端都不保证断线后任务继续。
+所有成员只能通过 SupervisorTransport 连接远端常驻服务。暂离和应用退出仅关闭本客户端的 SSH/proxy，绝不发送取消或 session/close；只有显式停止任务、停止 Bot 或切换同 Bot 的会话才执行相应后端操作。旧 JSON 的 persistent 字段被忽略，SQLite v5 将兼容列 persistent 统一置 1，不改成员 ID、项目绑定或最近会话。服务未安装或未运行时连接失败，不回退到直接执行后端。
 
 ## 调用链核对
 

@@ -62,7 +62,9 @@ struct FramingTests {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         shell.waitUntilExit()
         expectEqual(String(decoding: data, as: UTF8.self), profile.directory)
-        expectTrue(command.contains("exec '/opt/My Codex/codex'"))
+        expectTrue(command.contains("exec python3 "))
+        expectTrue(command.hasSuffix(" proxy"))
+        expectFalse(command.contains("app-server"))
         profile.host = "-oProxyCommand=touch /tmp/injected"
         expectThrows(try profile.sshArguments())
         profile.host = "server"
@@ -72,33 +74,25 @@ struct FramingTests {
         profile.directory = "~/project"
         expectThrows(try profile.validate())
     }
-    func testAbsoluteLauncherFindsSiblingNodeWithMinimalPATH() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nvm test ' " + UUID().uuidString)
-        let bin = root.appendingPathComponent("bin")
-        let work = root.appendingPathComponent("project")
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    func testProxyLauncherWithQuotedPath() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("proxy test ' " + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let codex = bin.appendingPathComponent("codex")
-        let node = bin.appendingPathComponent("node")
-        try Data("#!/usr/bin/env node\n".utf8).write(to: codex)
-        try Data("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\"\n".utf8).write(to: node)
-        for file in [codex, node] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
+        let script = root.appendingPathComponent("supervisor.py")
+        try Data("import sys; print(sys.argv[1])\n".utf8).write(to: script)
         var profile = ServerProfile()
-        profile.host = "server"
-        profile.directory = work.path
-        profile.codexPath = codex.path
+        profile.host = "server"; profile.directory = "/project"; profile.supervisorPath = script.path
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", try requireValue(profile.sshArguments().last)]
-        process.environment = ["PATH": "/usr/bin:/bin"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
+        let pipe = Pipe(); process.standardOutput = pipe
         try process.run()
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
         expectEqual(process.terminationStatus, 0)
-        expectEqual(output.split(separator: "\n").map(String.init), [work.path, codex.path, "app-server", "--listen", "stdio://"])
+        expectEqual(output, "proxy\n")
+        profile.supervisorPath = "bad\npath"
+        expectThrows(try profile.sshArguments())
     }
 
     func testTimelineFinalItemsReplaceDeltasWithoutDuplicates() {
@@ -494,8 +488,9 @@ struct DshTests {
         profile.lastDshSessionID = "dsh-session"
         expectEqual(profile.recentSessionID, "dsh-session")
         let command = try requireValue(profile.sshArguments().last)
-        expectTrue(command.contains("exec '/opt/My Node/dsh' --profile 'acp'"))
-        expectTrue(command.contains("export PATH='/opt/My Node'"))
+        expectTrue(command.contains("exec python3 "))
+        expectTrue(command.hasSuffix(" proxy"))
+        expectFalse(command.contains("/opt/My Node/dsh"))
         expectFalse(command.contains("app-server"))
         profile.dshProfile = "acp; touch /tmp/injected"
         expectThrows(try profile.sshArguments())
@@ -771,9 +766,7 @@ struct ConnectionSwitchTests {
         expectEqual(store.selectedID, codex)
         expectTrue(probes.transports[0].closed)
         expectEqual(probes.transports.count, 2)
-        let closeIndex = try requireValue(probes.events.firstIndex(of: "dsh:session/close"))
-        let connectIndex = try requireValue(probes.events.firstIndex(of: "codex:initialize"))
-        expectTrue(closeIndex < connectIndex)
+        expectFalse(probes.events.contains("dsh:session/close"))
         await store.switchConnection(to: dsh)
         expectTrue(probes.transports[1].closed)
         expectTrue(store.connected)
@@ -799,25 +792,20 @@ struct ConnectionSwitchTests {
         expectFalse(probes.events.contains("dsh:session/cancel"))
         expectFalse(probes.events.contains("dsh:session/close"))
     }
-    func testFailedCloseKeepsOriginalConnectionAndAllowsRetry() async throws {
-        let (store, probes, dsh, codex, root) = try fixture()
+    func testDetachDuringTaskDoesNotCancelOrCloseSession() async throws {
+        let (store, probes, dsh, _, root) = try fixture()
         defer { store.disconnect(); try? FileManager.default.removeItem(at: root) }
         await store.switchConnection(to: dsh)
-        await store.newThread()
-        probes.failClose = true
-        await store.switchConnection(to: codex)
-        expectEqual(store.selectedID, dsh)
-        expectTrue(store.connected)
-        expectEqual(store.threadID, "saved-dsh")
-        expectFalse(probes.transports[0].closed)
-        expectEqual(probes.transports.count, 1)
-        expectFalse(store.switching)
-        expectTrue(store.errorMessage?.contains("close failed") == true)
-        probes.failClose = false
-        await store.switchConnection(to: codex)
-        expectEqual(store.selectedID, codex)
-        expectTrue(store.connected)
+        expectTrue(await store.send("pending"))
+        for _ in 0..<8 { await Task.yield() }
+        expectTrue(await store.disconnectGracefully())
+        expectFalse(store.connected)
+        expectTrue(store.taskUncertain)
+        expectTrue(probes.transports[0].closed)
+        expectFalse(probes.events.contains("dsh:session/cancel"))
+        expectFalse(probes.events.contains("dsh:session/close"))
     }
+
 }
 
 @MainActor
@@ -1016,7 +1004,7 @@ struct SupervisorIntegrationTests {
         let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
         var profile = ServerProfile()
         profile.host = "server"; profile.directory = root.path; profile.backend = kind
-        profile.persistent = true; profile.dshPath = executable.path; profile.codexPath = executable.path
+        profile.dshPath = executable.path; profile.codexPath = executable.path
         try storage.save([profile])
         let factory: (ServerProfile) throws -> any Transport = { profile in
             try SupervisorTransport(profile: profile, transport: ProcessTransport(executable: "/usr/bin/env", arguments: ["python3", script, "proxy", "--socket", socket]))
@@ -1184,6 +1172,32 @@ struct ProjectTests {
         let restored = TeamStore(storage: storage)
         expectEqual(restored.project(one)?.items.first?.status, .accepted)
     }
+    func testV4DirectProfilesUpgradeWithoutLosingSessions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("bots.sqlite")
+        let storage = ProfileStorage(url: url)
+        var profile = member("Legacy", role: .worker)
+        profile.lastThreadID = "codex-context"; profile.lastDshSessionID = "dsh-context"
+        try storage.save([profile])
+        let json = try requireValue(JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as? [String: Any])
+        var legacy = json; legacy["persistent"] = false
+        let decoded = try JSONDecoder().decode(ServerProfile.self, from: JSONSerialization.data(withJSONObject: legacy))
+        expectEqual(decoded, profile)
+        expectTrue(try requireValue(decoded.sshArguments().last).hasSuffix(" proxy"))
+        var db: OpaquePointer?
+        expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "UPDATE bots SET persistent=0; PRAGMA user_version=4", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        expectEqual(try storage.load(), [profile])
+        expectTrue(FileManager.default.fileExists(atPath: url.path + ".v4-backup"))
+        expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        var statement: OpaquePointer?
+        expectEqual(sqlite3_prepare_v2(db, "SELECT persistent FROM bots", -1, &statement, nil), SQLITE_OK)
+        expectEqual(sqlite3_step(statement), SQLITE_ROW)
+        expectEqual(sqlite3_column_int(statement, 0), 1)
+        sqlite3_finalize(statement); sqlite3_close(db)
+    }
     func testV3MigrationPreservesMembers() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1262,6 +1276,7 @@ struct CoreChecks {
         let tests: [(String, @MainActor () async throws -> Void)] = [
             ("Project member scope and identity persistence", { try ProjectTests().testProjectIdentityScopeAndPersistence() }),
             ("Project execution gates and review workflow", { try await ProjectTests().testWorkExecutionGatesAndReview() }),
+            ("SQLite v4 direct profiles migrate to Supervisor only", { try ProjectTests().testV4DirectProfilesUpgradeWithoutLosingSessions() }),
             ("SQLite v3 team migration", { try ProjectTests().testV3MigrationPreservesMembers() }),
             ("Swift Supervisor client live detach and task recovery", { try await SupervisorIntegrationTests().testSwiftClientDetachesAndResumesLiveTask() }),
             ("SQLite snapshots, profile updates and restart", { try await RecoveryTests().testSnapshotsSurviveProfileUpdatesAndRestart() }),
@@ -1276,7 +1291,7 @@ struct CoreChecks {
             ("Create Bot offline selects new Bot", { try switching.testCreateBotOfflineSelectsNewBot() }),
             ("Idle connection switch closes and reconnects", { try await switching.testIdleSwitchClosesOldBackendAndConnectsTarget() }),
             ("Running connection switch has explicit feedback", { try await switching.testRunningSwitchReportsReasonWithoutCancellingTask() }),
-            ("Failed connection close preserves original session", { try await switching.testFailedCloseKeepsOriginalConnectionAndAllowsRetry() }),
+            ("Detach during task preserves remote execution", { try await switching.testDetachDuringTaskDoesNotCancelOrCloseSession() }),
             ("Legacy profile migration and DSH launch", { try dsh.testLegacyProfileAndDSHSSHIsolation() }),
             ("ACP JSON-RPC envelopes", { try await dsh.testACPEnvelopeOnEveryMessageType() }),
             ("ACP prompt cancellation and numeric approvals", { try await dsh.testLongPromptCanStopAndDoesNotBlockApproval() }),
@@ -1288,7 +1303,7 @@ struct CoreChecks {
             ("UTF-8 framing", { try framing.testUTF8FragmentationAndMultipleLines() }),
             ("Malformed and oversized frames", { framing.testInvalidAndOversizedInput() }),
             ("SSH argument boundaries", { try framing.testSSHArgumentBoundariesAndShellQuoting() }),
-            ("NVM launcher with minimal PATH", { try framing.testAbsoluteLauncherFindsSiblingNodeWithMinimalPATH() }),
+            ("Supervisor proxy launcher path quoting", { try framing.testProxyLauncherWithQuotedPath() }),
             ("Timeline reconciliation", { framing.testTimelineFinalItemsReplaceDeltasWithoutDuplicates() }),
             ("Bidirectional RPC", { try await rpc.testResponseNotificationAndServerRequestRouting() }),
             ("Request timeout", { try await rpc.testTimeoutClosesConnectionAndRejectsFurtherWrites() }),

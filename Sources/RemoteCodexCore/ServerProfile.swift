@@ -22,7 +22,6 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
     public var dshProfile = "acp"
     public var identity = MemberIdentity()
     public var configurationRevision = 1
-    public var persistent = false
     public var supervisorPath = "~/.local/lib/bots/bots_supervisor.py"
     public var lastDshSessionID: String?
     public var lastThreadID: String?
@@ -38,7 +37,7 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, user, port, identityFile, codexPath, directory, lastThreadID
-        case backend, dshPath, dshProfile, lastDshSessionID, persistent, supervisorPath, configurationRevision, identity
+        case backend, dshPath, dshProfile, lastDshSessionID, supervisorPath, configurationRevision, identity
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -53,7 +52,6 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         lastThreadID = try values.decodeIfPresent(String.self, forKey: .lastThreadID)
         identity = try values.decodeIfPresent(MemberIdentity.self, forKey: .identity) ?? MemberIdentity()
         configurationRevision = try values.decodeIfPresent(Int.self, forKey: .configurationRevision) ?? 1
-        persistent = try values.decodeIfPresent(Bool.self, forKey: .persistent) ?? false
         supervisorPath = try values.decodeIfPresent(String.self, forKey: .supervisorPath) ?? "~/.local/lib/bots/bots_supervisor.py"
         backend = try values.decodeIfPresent(AgentKind.self, forKey: .backend) ?? .codex
         dshPath = try values.decodeIfPresent(String.self, forKey: .dshPath) ?? "dsh"
@@ -80,6 +78,9 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         guard executablePath.hasPrefix("/") || !executablePath.contains("/") else {
             throw ClientError("Agent 路径需为绝对路径或 PATH 中的命令名。")
         }
+        guard !supervisorPath.isEmpty, !supervisorPath.contains("\n"), !supervisorPath.contains("\0") else {
+            throw ClientError("请填写有效的远端 Supervisor 脚本路径。")
+        }
         if backend == .dsh {
             guard dshProfile.range(of: #"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"#, options: .regularExpression) != nil else {
                 throw ClientError("DSH profile 只能包含字母、数字、下划线、点和短横线。")
@@ -91,16 +92,6 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
     }
 
-    public func supervisorArguments() throws -> [String] {
-        var args = try sshArguments()
-        guard !supervisorPath.isEmpty, !supervisorPath.contains("\n"), !supervisorPath.contains("\0") else {
-            throw ClientError("Supervisor 路径无效。")
-        }
-        let path = supervisorPath.hasPrefix("~/") ? "\"$HOME\"/" + Self.quote(String(supervisorPath.dropFirst(2))) : Self.quote(supervisorPath)
-        args[args.count - 1] = "exec python3 " + path + " proxy"
-        return args
-    }
-
     public func sshArguments() throws -> [String] {
         try validate()
         var args = ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
@@ -108,11 +99,8 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         if !user.isEmpty { args += ["-l", user] }
         if !port.isEmpty { args += ["-p", port] }
         if !identityFile.isEmpty { args += ["-i", (identityFile as NSString).expandingTildeInPath] }
-        let environment = executablePath.hasPrefix("/")
-            ? "export PATH=" + Self.quote((executablePath as NSString).deletingLastPathComponent) + ":\"$PATH\" && "
-            : ""
-        let arguments = backend == .codex ? "app-server --listen stdio://" : "--profile " + Self.quote(dshProfile)
-        let command = environment + "cd " + Self.quote(directory) + " && exec " + Self.quote(executablePath) + " " + arguments
+        let path = supervisorPath.hasPrefix("~/") ? "\"$HOME\"/" + Self.quote(String(supervisorPath.dropFirst(2))) : Self.quote(supervisorPath)
+        let command = "exec python3 " + path + " proxy"
         return args + ["--", host, command]
     }
 }

@@ -48,7 +48,6 @@ public struct ProfileStorage: Sendable {
             profile.lastThreadID = value(12)
             profile.lastDshSessionID = value(13)
             profile.configurationRevision = Int(value(16) ?? "1") ?? 1
-            profile.persistent = value(14) == "1"
             profile.supervisorPath = value(15) ?? "~/.local/lib/bots/bots_supervisor.py"
             if let metadata = value(17) {
                 profile.identity = try JSONDecoder().decode(MemberIdentity.self, from: Data(metadata.utf8))
@@ -96,7 +95,7 @@ public struct ProfileStorage: Sendable {
         let oldVersion = sqlite3_column_int(schema, 0)
         sqlite3_finalize(schema)
         guard schemaResult == SQLITE_ROW else { throw failure(db) }
-        if (1..<4).contains(oldVersion) { try backup(db, version: oldVersion) }
+        if (1..<5).contains(oldVersion) { try backup(db, version: oldVersion) }
         try execute("BEGIN IMMEDIATE", db)
         do {
             let versionStatement = try prepare("PRAGMA user_version", db)
@@ -106,7 +105,7 @@ public struct ProfileStorage: Sendable {
                 guard sqlite3_step(versionStatement) == SQLITE_ROW else { throw failure(db) }
                 version = sqlite3_column_int(versionStatement, 0)
             }
-            guard version <= 4 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
+            guard version <= 5 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
             if version == 0 {
                 try execute("""
                     CREATE TABLE bots (
@@ -136,6 +135,10 @@ public struct ProfileStorage: Sendable {
                 try execute("ALTER TABLE bots ADD COLUMN metadata TEXT NOT NULL DEFAULT '{\"role\":\"worker\",\"specialty\":\"\",\"instructions\":\"\"}'", db)
                 try execute("CREATE TABLE project_records (id TEXT PRIMARY KEY, payload TEXT NOT NULL)", db)
                 try execute("PRAGMA user_version = 4", db)
+            }
+            if version < 5 {
+                try execute("UPDATE bots SET persistent = 1", db)
+                try execute("PRAGMA user_version = 5", db)
             }
             if version == 0, FileManager.default.fileExists(atPath: legacyURL.path) {
                 let profiles = try JSONDecoder().decode([ServerProfile].self, from: Data(contentsOf: legacyURL))
@@ -171,7 +174,7 @@ public struct ProfileStorage: Sendable {
             sqlite3_clear_bindings(statement)
             let values: [String?] = [profile.id.uuidString, String(position), profile.name, profile.host,
                 profile.user, profile.port, profile.identityFile, profile.codexPath, profile.directory,
-                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID, profile.persistent ? "1" : "0", profile.supervisorPath, String(profile.configurationRevision), String(decoding: try JSONEncoder().encode(profile.identity), as: UTF8.self)]
+                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID, "1", profile.supervisorPath, String(profile.configurationRevision), String(decoding: try JSONEncoder().encode(profile.identity), as: UTF8.self)]
             for (index, value) in values.enumerated() {
                 let result: Int32
                 if let value {

@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if store?.hasActiveTasks == true {
             let alert = NSAlert()
             alert.messageText = "退出 bots？"
-            alert.informativeText = "当前仍有任务或请求。常驻 Bot 将继续在远端运行；直接连接的 Bot 会断开，任务不保证继续。需要停止任务时，请先返回并点击停止。"
+            alert.informativeText = "当前仍有任务或请求。退出只关闭客户端连接，远端服务继续管理任务。如需停止，请先返回并点击停止。"
             alert.addButton(withTitle: "返回")
             alert.addButton(withTitle: "退出")
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }

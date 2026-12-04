@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import signal
 import sqlite3
 import sys
@@ -90,11 +91,11 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.fail("Supervisor did not start")
 
-    async def client(self, version=1, spec=None):
+    async def client(self, version=1, spec=None, resume=None, uncertain=False):
         reader, writer = await asyncio.open_unix_connection(str(self.socket))
         client = Client(reader, writer)
         self.clients.append(client)
-        result = await client.request("bots/attach", dict(version=version, botId=self.bot, spec=spec or dict(backend="dsh", cwd=str(self.root), executable=str(self.backend), profile="acp")))
+        result = await client.request("bots/attach", dict(version=version, botId=self.bot, resumeSessionId=resume, taskUncertain=uncertain, spec=spec or dict(backend="dsh", cwd=str(self.root), executable=str(self.backend), profile="acp")))
         client.lease = result["lease"]
         return client, result
 
@@ -183,6 +184,31 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         restored, state = await self.client(spec=dict(backend="dsh", cwd=str(other), executable=str(self.backend), profile="acp"))
         self.assertNotEqual(attached["snapshot"]["runId"], state["snapshot"]["runId"])
         self.assertIsNone(state["snapshot"]["sessionId"])
+        self.assertIsNotNone(restored.lease)
+
+    async def test_absolute_backend_finds_its_sibling_runtime(self):
+        binary = self.root / "runtime bin"
+        binary.mkdir()
+        executable = binary / "dsh"
+        executable.write_text("#!/usr/bin/env bots-test-node\n")
+        node = binary / "bots-test-node"
+        node.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " " + shlex.quote(str(self.backend)) + " \"$@\"\n")
+        executable.chmod(0o700); node.chmod(0o700)
+        client, state = await self.client(spec=dict(backend="dsh", cwd=str(self.root), executable=str(executable), profile="acp"))
+        self.assertEqual(state["initialization"]["protocolVersion"], 1)
+        self.assertIsNotNone(client.lease)
+
+    async def test_legacy_session_resumes_without_replaying_task(self):
+        client, state = await self.client(resume="legacy-session", uncertain=True)
+        self.assertEqual(state["snapshot"]["sessionId"], "legacy-session")
+        self.assertTrue(state["snapshot"]["uncertain"])
+        self.assertFalse(state["snapshot"]["running"])
+        self.assertFalse((self.root / "executions").exists())
+        await client.close()
+        await asyncio.sleep(0.05)
+        restored, current = await self.client(resume="stale-other-session")
+        self.assertEqual(current["snapshot"]["sessionId"], "legacy-session")
+        self.assertEqual(current["snapshot"]["runId"], state["snapshot"]["runId"])
         self.assertIsNotNone(restored.lease)
 
     async def test_protocol_validation_proxy_and_permissions(self):
