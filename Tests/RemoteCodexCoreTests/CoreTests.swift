@@ -820,6 +820,67 @@ struct ConnectionSwitchTests {
 }
 
 @MainActor
+struct MultiBotTests {
+    func testIndependentConnectionsTasksAndApprovals() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var transports: [UUID: FakeTransport] = [:]
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        let bots = BotsStore(storage: storage, makeTransport: { profile in
+            let transport = FakeTransport()
+            transports[profile.id] = transport
+            transport.handler = { message in
+                switch message["method"].string {
+                case "initialize": transport.reply(message, .object(["protocolVersion": .number(1), "agentCapabilities": .object([:])]))
+                case "session/new": transport.reply(message, .object(["sessionId": .string("same-session")]))
+                default: break
+                }
+            }
+            return transport
+        })
+        var a = ServerProfile()
+        a.backend = .dsh; a.host = "server"; a.directory = "/project"; a.name = "A"
+        var b = a
+        b.id = UUID(); b.name = "B"
+        try bots.saveProfile(a); try bots.saveProfile(b)
+        await bots.activate(a.id)
+        let first = try requireValue(bots.runtime(a.id))
+        expectTrue(await first.send("A task"))
+        first.draft = "A draft"
+        await bots.activate(b.id)
+        let second = try requireValue(bots.runtime(b.id))
+        expectTrue(await second.send("B task"))
+        for _ in 0..<8 { await Task.yield() }
+        let ta = try requireValue(transports[a.id])
+        let tb = try requireValue(transports[b.id])
+        let permission: JSON = .object(["id": .number(0), "method": .string("session/request_permission"), "params": .object([
+            "sessionId": .string("same-session"), "options": .array([.object(["optionId": .string("once"), "kind": .string("allow_once"), "name": .string("Allow")])])
+        ])])
+        ta.emit(permission); tb.emit(permission)
+        expectEqual(bots.pendingApprovals, 2)
+        let prompt = try requireValue(first.prompts.first)
+        second.answer(prompt, accept: true)
+        expectEqual(second.prompts.count, 1)
+        first.answer(prompt, accept: true)
+        expectTrue(first.prompts.isEmpty)
+        expectEqual(second.prompts.count, 1)
+        await bots.activate(a.id)
+        expectTrue(bots.active === first)
+        expectTrue(first.running && second.running)
+        expectFalse(ta.closed || tb.closed)
+        expectEqual(first.draft, "A draft")
+        expectEqual(transports.count, 2)
+        await second.stop()
+        expectFalse(first.stopping)
+        expectTrue(second.stopping)
+        let saved = try storage.load()
+        expectEqual(saved.first { $0.id == a.id }?.lastDshSessionID, "same-session")
+        expectEqual(saved.first { $0.id == b.id }?.lastDshSessionID, "same-session")
+        first.disconnect(); second.disconnect()
+    }
+}
+
+@MainActor
 private enum Checks {
     static var failures: [String] = []
     static func record(_ message: String, file: String, line: Int) {
@@ -877,6 +938,7 @@ struct CoreChecks {
         let dsh = DshTests()
         let switching = ConnectionSwitchTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("Independent Bot tasks, connections and approvals", { try await MultiBotTests().testIndependentConnectionsTasksAndApprovals() }),
             ("SQLite round trip, permissions and atomic rollback", { try ProfileStorageTests().testRoundTripOrderAndAtomicRollback() }),
             ("SQLite migration and no reimport after deletion", { try ProfileStorageTests().testLegacyMigrationAndEmptyDatabaseDoesNotReimport() }),
             ("SQLite migration failure and legacy compatibility", { try ProfileStorageTests().testMalformedMigrationCanRetryWithoutPartialCommit() }),

@@ -3,11 +3,11 @@ import RemoteCodexCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var store: SessionStore?
+    weak var store: BotsStore?
     private var terminating = false
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateLater }
-        if store?.running == true || store?.busy == true {
+        if store?.hasActiveTasks == true {
             let alert = NSAlert()
             alert.messageText = "退出 bots？"
             alert.informativeText = "当前仍有任务或请求。退出将关闭 SSH 连接，远端任务不保证继续。需要停止任务时，请先返回并点击停止。"
@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let store else { return .terminateNow }
         terminating = true
         Task { @MainActor in
-            await store.disconnectGracefully(force: true)
+            await store.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -28,10 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct BotsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var store = SessionStore()
+    @StateObject private var store = BotsStore()
     var body: some Scene {
         Window("bots", id: "main") {
-            ContentView(store: store)
+            BotsWorkspace(store: store)
                 .frame(minWidth: 1060, minHeight: 650)
                 .onAppear { delegate.store = store }
         }
@@ -40,9 +40,9 @@ struct BotsApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("新建 Bot") { NotificationCenter.default.post(name: .newBotRequested, object: nil) }
                     .keyboardShortcut("n")
-                Button("新建会话") { Task { await store.newThread() } }
+                Button("新建会话") { Task { await store.active.newThread() } }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .disabled(!store.connected || store.locked)
+                    .disabled(!store.active.connected || store.active.locked)
             }
         }
     }
@@ -50,4 +50,9 @@ struct BotsApp: App {
 
 extension Notification.Name {
     static let newBotRequested = Notification.Name("bots.newBotRequested")
+}
+
+struct BotsWorkspace: View {
+    @ObservedObject var store: BotsStore
+    var body: some View { ContentView(store: store.active, bots: store) }
 }

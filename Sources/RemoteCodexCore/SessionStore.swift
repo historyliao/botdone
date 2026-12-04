@@ -3,6 +3,7 @@ import Combine
 
 @MainActor
 public final class SessionStore: ObservableObject {
+    @Published public var draft = ""
     @Published public private(set) var profiles: [ServerProfile] = []
     @Published public private(set) var selectedID: UUID?
     @Published public private(set) var connected = false
@@ -42,6 +43,13 @@ public final class SessionStore: ObservableObject {
         self.makeTransport = makeTransport ?? { try ProcessTransport(arguments: $0.sshArguments()) }
         do { profiles = try storage.load(); selectedID = profiles.first?.id }
         catch { errorMessage = "配置读取失败：\(error.localizedDescription)" }
+    }
+
+    public init(profile: ServerProfile, storage: ProfileStorage, makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
+        self.storage = storage
+        self.makeTransport = makeTransport ?? { try ProcessTransport(arguments: $0.sshArguments()) }
+        profiles = [profile]
+        selectedID = profile.id
     }
 
     public func newBotDraft() -> ServerProfile {
@@ -417,7 +425,7 @@ public final class SessionStore: ObservableObject {
     private func rememberThread() {
         guard let index = profiles.firstIndex(where: { $0.id == selectedID }) else { return }
         profiles[index].recentSessionID = threadID
-        do { try storage.save(profiles) }
+        do { try storage.updateRecentSession(profiles[index]) }
         catch { errorMessage = "最近会话保存失败：\(error.localizedDescription)" }
     }
 

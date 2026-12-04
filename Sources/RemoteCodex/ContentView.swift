@@ -3,8 +3,8 @@ import RemoteCodexCore
 
 struct ContentView: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject var bots: BotsStore
     @State private var editing: ServerProfile?
-    @State private var draft = ""
     @State private var followOutput = true
     @State private var showInspector = true
     @State private var expanded: Set<String> = []
@@ -18,7 +18,7 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     header
-                    if let error = store.errorMessage { errorBanner(error) }
+                    if let error = bots.errorMessage ?? store.errorMessage { errorBanner(error) }
                     if let notice = store.historyNotice {
                         Label(notice, systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -44,8 +44,8 @@ struct ContentView: View {
                     }.id(prompt.id)
                 } else if let profile = editing {
                     ProfileEditor(profile: Binding(get: { editing ?? profile }, set: { editing = $0 }),
-                                  isNew: !store.profiles.contains { $0.id == profile.id }, close: { editing = nil }) {
-                        try store.saveProfile($0)
+                                  isNew: !bots.profiles.contains { $0.id == profile.id }, close: { editing = nil }) {
+                        try bots.saveProfile($0)
                     }
                 }
             }.interactiveDismissDisabled(!store.prompts.isEmpty)
@@ -58,7 +58,7 @@ struct ContentView: View {
     }
 
     private func beginNewBot() {
-        if editing == nil { editing = store.newBotDraft() }
+        if editing == nil { editing = bots.newBotDraft() }
     }
 
     private var sidebar: some View {
@@ -78,38 +78,37 @@ struct ContentView: View {
             sectionHeading("我的 BOTS") { EmptyView() }
             ScrollView {
                 VStack(spacing: 6) {
-                    ForEach(store.profiles) { profile in
-                        Button { Task { await store.switchConnection(to: profile.id) } } label: {
+                    ForEach(bots.profiles) { profile in
+                        Button { Task { await bots.activate(profile.id) } } label: {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: profile.backend.symbol).font(.system(size: 15))
                                     .foregroundStyle(profile.backend == .dsh ? Color.purple : .blue)
                                     .frame(width: 30, height: 30).background(.background, in: RoundedRectangle(cornerRadius: 8))
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(profile.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                                    Text(profile.backend.badge).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+                                    Text(bots.runtime(profile.id).map { $0.prompts.isEmpty ? $0.status : "待审批 \($0.prompts.count)" } ?? profile.backend.badge).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 2)
-                                if store.selectedID == profile.id {
+                                if bots.selectedID == profile.id {
                                     Circle().fill(store.connected ? .green : .blue).frame(width: 7, height: 7).padding(.top, 9)
                                 }
                             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(store.selectedID == profile.id ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                                .background(bots.selectedID == profile.id ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10))
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(store.busy || store.switching)
-                            .help(store.running ? "请先停止当前任务再切换 Bot" : "切换并启动此 Bot")
+                        }.buttonStyle(.plain).help("切换 Bot，后台任务继续运行")
                     }
-                    if store.profiles.isEmpty {
+                    if bots.profiles.isEmpty {
                         Button(action: beginNewBot) {
                             Label("创建第一个 Bot", systemImage: "plus.circle").frame(maxWidth: .infinity).padding(12)
                         }.buttonStyle(.plain).foregroundStyle(.blue)
                     }
                 }.padding(.horizontal, 10)
-            }.frame(maxHeight: min(CGFloat(max(store.profiles.count, 1)) * 66 + 14, 210))
+            }.frame(maxHeight: min(CGFloat(max(bots.profiles.count, 1)) * 66 + 14, 210))
             if store.selectedProfile != nil {
                 HStack {
                     Button { editing = store.selectedProfile } label: { Image(systemName: "slider.horizontal.3") }.help("编辑 Bot")
                         .disabled(store.connected || store.busy || store.switching)
-                    Button(role: .destructive) { store.removeProfile() } label: { Image(systemName: "trash") }.help("删除 Bot")
+                    Button(role: .destructive) { bots.removeSelected() } label: { Image(systemName: "trash") }.help("删除 Bot")
                         .disabled(store.connected || store.busy || store.switching)
                     Spacer()
                     if store.connected {
@@ -191,7 +190,7 @@ struct ContentView: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.circle")
             Text(error).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).lineLimit(8)
-            Button { store.errorMessage = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+            Button { store.errorMessage = nil; bots.errorMessage = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
         }.font(.callout).foregroundStyle(.red).padding(12).background(.red.opacity(0.05))
     }
 
@@ -208,7 +207,7 @@ struct ContentView: View {
                                 Label("Codex", systemImage: "terminal")
                                 Label("DeepSeek Harness", systemImage: "sparkles")
                             }.font(.caption).foregroundStyle(.secondary)
-                            Button { draft = "梳理当前项目结构，说明主要入口，不要修改文件。" } label: {
+                            Button { store.draft = "梳理当前项目结构，说明主要入口，不要修改文件。" } label: {
                                 HStack {
                                     Image(systemName: "folder.badge.gearshape")
                                     Text("梳理项目结构与主要入口")
@@ -266,12 +265,12 @@ struct ContentView: View {
                 Text("⌘ Return 发送").font(.caption2).foregroundStyle(.tertiary)
             }
             HStack(alignment: .bottom, spacing: 12) {
-                TextEditor(text: $draft).font(.body).scrollContentBackground(.hidden)
+                TextEditor(text: $store.draft).font(.body).scrollContentBackground(.hidden)
                     .frame(minHeight: 55, maxHeight: 110).padding(8)
                     .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
                     .disabled(!store.connected || store.locked)
                     .overlay(alignment: .topLeading) {
-                        if draft.isEmpty {
+                        if store.draft.isEmpty {
                             Text(store.connected ? "向 \(store.backend.title) 描述任务…" : "启动 Bot 后开始对话")
                                 .foregroundStyle(.tertiary).padding(14).allowsHitTesting(false)
                         }
@@ -281,11 +280,12 @@ struct ContentView: View {
                         .disabled(store.busy || store.stopping)
                 } else {
                     Button {
-                        let text = draft
-                        Task { if await store.send(text) { draft = "" } }
+                        let text = store.draft
+                        let runtime = store
+                        Task { if await runtime.send(text), runtime.draft == text { runtime.draft = "" } }
                     } label: { Image(systemName: "arrow.up"); Text("发送") }
                     .buttonStyle(.borderedProminent).tint(accent).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!store.connected || store.locked || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!store.connected || store.locked || store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             Text(store.backend == .dsh ? "DSH ACP · 更新已提交消息 · 权限由远端 profile 决定" : "Codex · workspace-write 沙箱 · 按需审批")

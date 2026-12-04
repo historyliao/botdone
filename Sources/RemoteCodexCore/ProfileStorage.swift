@@ -53,6 +53,20 @@ public struct ProfileStorage: Sendable {
         try withDatabase { db in try replace(profiles, db) }
     }
 
+    public func updateRecentSession(_ profile: ServerProfile) throws {
+        try withDatabase { db in
+            let statement = try prepare("UPDATE bots SET last_thread_id = ?, last_dsh_session_id = ? WHERE id = ?", db)
+            defer { sqlite3_finalize(statement) }
+            for (index, value) in [profile.lastThreadID, profile.lastDshSessionID, profile.id.uuidString].enumerated() {
+                let result = value.map { value in value.withCString {
+                    sqlite3_bind_text(statement, Int32(index + 1), $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                } } ?? sqlite3_bind_null(statement, Int32(index + 1))
+                guard result == SQLITE_OK else { throw failure(db) }
+            }
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw failure(db) }
+        }
+    }
+
     private func withDatabase<T>(_ action: (OpaquePointer) throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let descriptor = Darwin.open(url.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
