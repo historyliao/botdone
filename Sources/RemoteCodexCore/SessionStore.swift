@@ -27,6 +27,14 @@ public final class SessionStore: ObservableObject {
     private var hydratingHistory = false
     private var historyEvents: [(String, JSON)] = []
     private var generation = UUID()
+    private var remoteStopped = false
+    public var requiresRemoteStop: Bool { selectedProfile?.persistent == true && !remoteStopped && (supervisorRunID != nil || supervisor != nil) }
+    private var supervisor: SupervisorTransport?
+    private var supervisorRunID: String?
+    private var supervisorSequence = 0
+    private var reconnectTask: Task<Void, Never>?
+    private var desiredOnline = false
+    private var retryDelay: Double = 1
     private var rpc: RPCClient?
     private var dsh: DshACPClient?
     private var dshPrompt: Task<Void, Never>?
@@ -41,14 +49,20 @@ public final class SessionStore: ObservableObject {
 
     public init(storage: ProfileStorage = ProfileStorage(), makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
-        self.makeTransport = makeTransport ?? { try ProcessTransport(arguments: $0.sshArguments()) }
+        self.makeTransport = makeTransport ?? { profile in
+            if profile.persistent { return try SupervisorTransport(profile: profile) }
+            return try ProcessTransport(arguments: profile.sshArguments())
+        }
         do { profiles = try storage.load(); selectedID = profiles.first?.id }
         catch { errorMessage = "配置读取失败：\(error.localizedDescription)" }
     }
 
     public init(profile: ServerProfile, storage: ProfileStorage, makeTransport: ((ServerProfile) throws -> any Transport)? = nil) {
         self.storage = storage
-        self.makeTransport = makeTransport ?? { try ProcessTransport(arguments: $0.sshArguments()) }
+        self.makeTransport = makeTransport ?? { profile in
+            if profile.persistent { return try SupervisorTransport(profile: profile) }
+            return try ProcessTransport(arguments: profile.sshArguments())
+        }
         profiles = [profile]
         selectedID = profile.id
     }
@@ -56,11 +70,21 @@ public final class SessionStore: ObservableObject {
     public func snapshot() -> RuntimeSnapshot {
         var sessions = sessionViews
         if let threadID { sessions[threadID] = timeline }
-        return RuntimeSnapshot(activeSessionID: threadID, sessions: sessions, wasConnected: connected || busy,
-                               taskUncertain: running || taskUncertain, draft: draft, model: model)
+        var result = RuntimeSnapshot(activeSessionID: threadID, sessions: sessions, wasConnected: desiredOnline || connected || busy,
+                                     taskUncertain: running || taskUncertain, draft: draft, model: model)
+        result.remoteStopped = remoteStopped
+        result.threads = threads
+        result.configurationRevision = selectedProfile?.configurationRevision
+        result.supervisorRunID = supervisor?.runID ?? supervisorRunID
+        result.supervisorSequence = supervisor?.sequence ?? supervisorSequence
+        return result
     }
 
     public func restore(_ snapshot: RuntimeSnapshot) {
+        remoteStopped = snapshot.remoteStopped ?? false
+        supervisorRunID = snapshot.supervisorRunID
+        supervisorSequence = snapshot.supervisorSequence ?? 0
+        threads = snapshot.threads ?? []
         sessionViews = snapshot.sessions
         threadID = snapshot.activeSessionID
         timeline = threadID.flatMap { sessionViews[$0] } ?? Timeline()
@@ -141,11 +165,11 @@ public final class SessionStore: ObservableObject {
         await connect(allowSwitching: true)
     }
 
-    public func connect() async { await connect(allowSwitching: false) }
+    public func connect() async { desiredOnline = true; await connect(allowSwitching: false) }
 
     private func connect(allowSwitching: Bool) async {
         guard !busy, !running, (!switching || allowSwitching), !connected, let profile = selectedProfile else { return }
-        disconnect()
+        disconnect(preserveIntent: true)
         threadID = nil
         model = ""
         let token = generation
@@ -156,7 +180,10 @@ public final class SessionStore: ObservableObject {
         defer { if generation == token { busy = false } }
         do {
             try profile.validate()
-            let client = RPCClient(transport: try makeTransport(profile), jsonRPC2: profile.backend == .dsh)
+            let transport = try makeTransport(profile)
+            supervisor = transport as? SupervisorTransport
+            supervisor?.restoreCursor(runID: supervisorRunID, sequence: supervisorSequence)
+            let client = RPCClient(transport: transport, jsonRPC2: profile.backend == .dsh)
             if profile.backend == .dsh { dsh = DshACPClient(rpc: client) }
             rpc = client
             client.onNotification = { [weak self] method, params in
@@ -173,10 +200,11 @@ public final class SessionStore: ObservableObject {
             }
             client.onDisconnect = { [weak self] message in
                 guard let self, self.generation == token else { return }
-                self.disconnect()
+                self.disconnect(preserveIntent: true)
                 self.status = "连接已断开"
                 let detail = self.diagnostics.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.errorMessage = detail.isEmpty ? message : message + "\n" + String(detail.suffix(2000))
+                self.scheduleReconnect(detail + message)
             }
             try client.start()
             if let dsh {
@@ -185,14 +213,22 @@ public final class SessionStore: ObservableObject {
                 diagnostics += "后端：" + agent + "\n"
             } else {
                 let initialized = try await client.request("initialize", .object([
-                    "clientInfo": .object(["name": .string("bots_macos"), "title": .string("bots"), "version": .string("0.3.0")])
+                    "clientInfo": .object(["name": .string("bots_macos"), "title": .string("bots"), "version": .string("0.4.0")])
                 ]))
                 try check(token)
                 try client.notify("initialized")
                 if let agent = initialized["userAgent"].string { diagnostics += "后端：" + agent + "\n" }
             }
             connected = true
+            retryDelay = 1
             status = "已连接"
+            if let supervisor {
+                remoteStopped = false
+                applySupervisorState(supervisor.snapshot)
+                try await supervisor.subscribe()
+                try check(token)
+                return
+            }
             try await fetchThreads(client, token: token, append: false)
             if let saved = profile.recentSessionID, canResumeSessions {
                 do { try await resume(saved, client: client, token: token) }
@@ -203,13 +239,17 @@ public final class SessionStore: ObservableObject {
             }
         } catch {
             guard generation == token else { return }
-            disconnect()
+            disconnect(preserveIntent: true)
             errorMessage = error.localizedDescription
             status = "连接失败"
+            if profile.persistent { scheduleReconnect(error.localizedDescription) }
         }
     }
 
-    public func disconnect() {
+    public func disconnect(preserveIntent: Bool = false) {
+        if !preserveIntent { desiredOnline = false; reconnectTask?.cancel(); reconnectTask = nil }
+        if let supervisor { supervisorRunID = supervisor.runID; supervisorSequence = supervisor.sequence }
+        supervisor = nil
         if let threadID { sessionViews[threadID] = timeline }
         if running { taskUncertain = true }
         generation = UUID()
@@ -450,6 +490,17 @@ public final class SessionStore: ObservableObject {
     }
 
     private func receive(_ method: String, _ params: JSON) {
+        if method == "bots/state" { applySupervisorState(params); return }
+        if method == "bots/permission_resolved" {
+            prompts.removeAll { $0.requestID.string == params["contextId"].string }; return
+        }
+        if method == "bots/user", params["sessionId"].string == threadID {
+            timeline.upsert(.object(["id": params["id"], "type": .string("userMessage"), "content": .array([.object(["type": .string("text"), "text": params["text"]])])]))
+            return
+        }
+        if method == "bots/task_result", params["sessionId"].string == threadID {
+            taskUncertain = false; finishDSH(); status = params["stopReason"].string == "cancelled" ? "已停止" : "本轮结束"; return
+        }
         if dsh != nil { receiveDSH(method, params); return }
         if hydratingHistory {
             historyEvents.append((method, params))
@@ -599,7 +650,9 @@ public final class SessionStore: ObservableObject {
             stopping = false
             status = "执行中"
             let localID = "local-" + UUID().uuidString
-            timeline.upsert(.object(["id": .string(localID), "type": .string("userMessage"), "content": .array([.object(["type": .string("text"), "text": .string(text)])])]))
+            if supervisor == nil {
+                timeline.upsert(.object(["id": .string(localID), "type": .string("userMessage"), "content": .array([.object(["type": .string("text"), "text": .string(text)])])]))
+            }
             if let index = threads.firstIndex(where: { $0.id == id }), threads[index].title.hasPrefix("会话 ") {
                 threads[index] = ThreadSummary(id: id, title: String(text.prefix(40)), directory: selectedProfile?.directory ?? "")
             }
@@ -623,7 +676,7 @@ public final class SessionStore: ObservableObject {
         }
     }
     private func finishDSH() {
-        if connected { taskUncertain = false }
+        if connected && supervisor == nil { taskUncertain = false }
         running = false
         stopping = false
         prompts = []
@@ -647,10 +700,52 @@ public final class SessionStore: ObservableObject {
             diagnostics = String((diagnostics + "\n未展示的 ACP 更新：" + (update["sessionUpdate"].string ?? "unknown")).suffix(32768))
         }
     }
+    private func applySupervisorState(_ state: JSON) {
+        let id = state["sessionId"].string
+        if let old = threadID, old != id { sessionViews[old] = timeline }
+        if threadID != id { timeline = id.flatMap { sessionViews[$0] } ?? Timeline() }
+        threadID = id
+        if let id {
+            dsh?.attach(sessionID: id, configOptions: state["configOptions"].array)
+            if !threads.contains(where: { $0.id == id }) {
+                threads.insert(ThreadSummary(id: id, title: "会话 " + id.prefix(8), directory: selectedProfile?.directory ?? ""), at: 0)
+            }
+            rememberThread()
+        }
+        turnID = state["turnId"].string
+        running = state["running"] == .bool(true)
+        taskUncertain = state["uncertain"] == .bool(true)
+        model = dsh?.model ?? state["model"].string ?? model
+        status = taskUncertain ? "任务结果待确认" : (running ? (prompts.isEmpty ? "执行中" : "等待确认") : "已连接")
+        if state["dead"] == .bool(true) { status = "远端进程已结束"; taskUncertain = true }
+        historyNotice = taskUncertain ? "远端任务结果待确认，不会自动重发。" : nil
+    }
+
+    private func scheduleReconnect(_ diagnostic: String) {
+        guard desiredOnline, reconnectTask == nil else { return }
+        let lower = diagnostic.lowercased()
+        if ["permission denied", "host key", "not found", "no such file", "incompatible", "another client", "其他客户端"].contains(where: lower.contains) { return }
+        let delay = retryDelay + Double.random(in: 0...0.3)
+        retryDelay = min(retryDelay * 2, 30)
+        reconnectTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, self.desiredOnline else { return }
+            self.reconnectTask = nil
+            await self.connect(allowSwitching: false)
+        }
+    }
+
+    public func stopBot() async {
+        guard let supervisor, !running, !busy else { errorMessage = "请先停止任务并等待确认，再停止 Bot。"; return }
+        do { try await supervisor.stopBot(); remoteStopped = true; disconnect() }
+        catch { errorMessage = error.localizedDescription }
+    }
+
     @discardableResult
     public func disconnectGracefully(force: Bool = false) async -> Bool {
         guard !busy || force else { return false }
         let token = generation
+        if supervisor != nil { disconnect(); return true }
         if dsh != nil {
             if running {
                 await stop()

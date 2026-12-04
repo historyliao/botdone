@@ -39,7 +39,7 @@ struct ContentView: View {
         })) {
             Group {
                 if let prompt = store.prompts.first {
-                    PromptView(prompt: prompt, entries: store.timeline.entries, stop: { Task { await store.stop() } }) { accept, answers in
+                    PromptView(prompt: prompt, entries: store.timeline.entries, stop: { let runtime = store; Task { await runtime.stop() } }) { accept, answers in
                         store.answer(prompt, accept: accept, answers: answers)
                     }.id(prompt.id)
                 } else if let profile = editing {
@@ -112,7 +112,14 @@ struct ContentView: View {
                         .disabled(store.connected || store.busy || store.switching)
                     Spacer()
                     if store.connected {
-                        Button("断开") { Task { await store.disconnectGracefully() } }.disabled(store.locked)
+                        Button(store.selectedProfile?.persistent == true ? "暂离" : "断开") {
+                            let runtime = store
+                            Task { await runtime.disconnectGracefully() }
+                        }.disabled(store.selectedProfile?.persistent == true ? store.busy : store.locked)
+                        if store.selectedProfile?.persistent == true {
+                            Button("停止 Bot") { let runtime = store; Task { await runtime.stopBot() } }
+                                .disabled(store.locked)
+                        }
                     } else {
                         Button("启动 Bot") { Task { await store.connect() } }.buttonStyle(.borderedProminent)
                             .disabled(store.busy || store.switching).keyboardShortcut("r", modifiers: [.command, .shift])
@@ -121,15 +128,15 @@ struct ContentView: View {
             }
             Divider().padding(.horizontal, 14)
             sectionHeading("工作会话") {
-                Button { Task { await store.refreshThreads() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { let runtime = store; Task { await runtime.refreshThreads() } } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(!store.connected || store.locked || !store.canListSessions).help("刷新会话")
-                Button { Task { await store.newThread() } } label: { Image(systemName: "square.and.pencil") }
+                Button { let runtime = store; Task { await runtime.newThread() } } label: { Image(systemName: "square.and.pencil") }
                     .disabled(!store.connected || store.locked).help("新建会话 ⇧⌘N")
             }
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(store.threads) { thread in
-                        Button { Task { await store.openThread(thread.id) } } label: {
+                        Button { let runtime = store; Task { await runtime.openThread(thread.id) } } label: {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: thread.id == store.threadID ? "bubble.left.and.bubble.right.fill" : "bubble.left")
                                     .foregroundStyle(thread.id == store.threadID ? accent : .secondary)
@@ -140,7 +147,7 @@ struct ContentView: View {
                         }.buttonStyle(.plain).disabled(!store.connected || store.locked || (!store.canResumeSessions && thread.id != store.threadID))
                     }
                     if store.nextCursor != nil {
-                        Button("加载更多") { Task { await store.refreshThreads(more: true) } }.disabled(store.locked || !store.connected).padding(8)
+                        Button("加载更多") { let runtime = store; Task { await runtime.refreshThreads(more: true) } }.disabled(store.locked || !store.connected).padding(8)
                     }
                     if store.threads.isEmpty {
                         Text(store.connected ? "新建会话，开始一项任务" : "连接后查看远端会话")
@@ -276,7 +283,7 @@ struct ContentView: View {
                         }
                     }
                 if store.running {
-                    Button { Task { await store.stop() } } label: { Image(systemName: "stop.fill"); Text(store.stopping ? "停止中" : "停止") }
+                    Button { let runtime = store; Task { await runtime.stop() } } label: { Image(systemName: "stop.fill"); Text(store.stopping ? "停止中" : "停止") }
                         .disabled(store.busy || store.stopping)
                 } else {
                     Button {
@@ -288,7 +295,7 @@ struct ContentView: View {
                     .disabled(!store.connected || store.locked || store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            Text(store.backend == .dsh ? "DSH ACP · 更新已提交消息 · 权限由远端 profile 决定" : "Codex · workspace-write 沙箱 · 按需审批")
+            Text(store.selectedProfile?.persistent == true ? "远端常驻 · 暂离后任务继续 · 停止 Bot 需先结束任务" : (store.backend == .dsh ? "DSH ACP · 更新已提交消息 · 权限由远端 profile 决定" : "Codex · workspace-write 沙箱 · 按需审批"))
                 .font(.caption2).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(16).background(.background)
     }

@@ -5,7 +5,7 @@ import Darwin
 public struct ProfileStorage: Sendable {
     public let url: URL
     private let legacyURL: URL
-    private static let columns = "id, position, name, host, user, port, identity_file, codex_path, directory, backend, dsh_path, dsh_profile, last_thread_id, last_dsh_session_id"
+    private static let columns = "id, position, name, host, user, port, identity_file, codex_path, directory, backend, dsh_path, dsh_profile, last_thread_id, last_dsh_session_id, persistent, supervisor_path, configuration_revision"
 
     public init(url: URL? = nil, legacyURL: URL? = nil) {
         self.url = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -44,13 +44,19 @@ public struct ProfileStorage: Sendable {
                 profile.dshProfile = value(11) ?? ""
                 profile.lastThreadID = value(12)
                 profile.lastDshSessionID = value(13)
+                profile.configurationRevision = Int(value(16) ?? "1") ?? 1
+                profile.persistent = value(14) == "1"
+                profile.supervisorPath = value(15) ?? "~/.local/lib/bots/bots_supervisor.py"
                 profiles.append(profile)
             }
         }
     }
 
-    public func save(_ profiles: [ServerProfile]) throws {
-        try withDatabase { db in try replace(profiles, db) }
+    public func save(_ profiles: [ServerProfile], clearingCaches ids: [UUID] = []) throws {
+        try withDatabase { db in
+            try replace(profiles, db)
+            for id in ids { try write("DELETE FROM runtime_cache WHERE bot_id = ?", [id.uuidString], db) }
+        }
     }
 
     public func updateRecentSession(_ profile: ServerProfile) throws {
@@ -85,7 +91,7 @@ public struct ProfileStorage: Sendable {
         let oldVersion = sqlite3_column_int(schema, 0)
         sqlite3_finalize(schema)
         guard schemaResult == SQLITE_ROW else { throw failure(db) }
-        if oldVersion == 1 { try backup(db) }
+        if (1..<3).contains(oldVersion) { try backup(db, version: oldVersion) }
         try execute("BEGIN IMMEDIATE", db)
         do {
             let versionStatement = try prepare("PRAGMA user_version", db)
@@ -95,7 +101,7 @@ public struct ProfileStorage: Sendable {
                 guard sqlite3_step(versionStatement) == SQLITE_ROW else { throw failure(db) }
                 version = sqlite3_column_int(versionStatement, 0)
             }
-            guard version <= 2 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
+            guard version <= 3 else { throw ClientError("Bot 数据库由更新版本的程序创建，请升级 bots。") }
             if version == 0 {
                 try execute("""
                     CREATE TABLE bots (
@@ -108,16 +114,22 @@ public struct ProfileStorage: Sendable {
                         last_thread_id TEXT, last_dsh_session_id TEXT
                     )
                     """, db)
-                if FileManager.default.fileExists(atPath: legacyURL.path) {
-                    let profiles = try JSONDecoder().decode([ServerProfile].self, from: Data(contentsOf: legacyURL))
-                    try replace(profiles, db)
-                }
                 try execute("PRAGMA user_version = 1", db)
             }
             if version < 2 {
                 try execute("CREATE TABLE runtime_cache (bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE, payload TEXT NOT NULL)", db)
                 try execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)", db)
                 try execute("PRAGMA user_version = 2", db)
+            }
+            if version < 3 {
+                try execute("ALTER TABLE bots ADD COLUMN persistent INTEGER NOT NULL DEFAULT 0", db)
+                try execute("ALTER TABLE bots ADD COLUMN supervisor_path TEXT NOT NULL DEFAULT '~/.local/lib/bots/bots_supervisor.py'", db)
+                try execute("ALTER TABLE bots ADD COLUMN configuration_revision INTEGER NOT NULL DEFAULT 1", db)
+                try execute("PRAGMA user_version = 3", db)
+            }
+            if version == 0, FileManager.default.fileExists(atPath: legacyURL.path) {
+                let profiles = try JSONDecoder().decode([ServerProfile].self, from: Data(contentsOf: legacyURL))
+                try replace(profiles, db)
             }
             let value = try action(db)
             try execute("COMMIT", db)
@@ -142,14 +154,14 @@ public struct ProfileStorage: Sendable {
         sqlite3_finalize(existing)
         for id in removed { try write("DELETE FROM bots WHERE id = ?", [id], db) }
         try execute("UPDATE bots SET position = -position - 1", db)
-        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET position=excluded.position, name=excluded.name, host=excluded.host, user=excluded.user, port=excluded.port, identity_file=excluded.identity_file, codex_path=excluded.codex_path, directory=excluded.directory, backend=excluded.backend, dsh_path=excluded.dsh_path, dsh_profile=excluded.dsh_profile, last_thread_id=excluded.last_thread_id, last_dsh_session_id=excluded.last_dsh_session_id", db)
+        let statement = try prepare("INSERT INTO bots (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET position=excluded.position, name=excluded.name, host=excluded.host, user=excluded.user, port=excluded.port, identity_file=excluded.identity_file, codex_path=excluded.codex_path, directory=excluded.directory, backend=excluded.backend, dsh_path=excluded.dsh_path, dsh_profile=excluded.dsh_profile, last_thread_id=excluded.last_thread_id, last_dsh_session_id=excluded.last_dsh_session_id, persistent=excluded.persistent, supervisor_path=excluded.supervisor_path, configuration_revision=excluded.configuration_revision", db)
         defer { sqlite3_finalize(statement) }
         for (position, profile) in profiles.enumerated() {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
             let values: [String?] = [profile.id.uuidString, String(position), profile.name, profile.host,
                 profile.user, profile.port, profile.identityFile, profile.codexPath, profile.directory,
-                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID]
+                profile.backend.rawValue, profile.dshPath, profile.dshProfile, profile.lastThreadID, profile.lastDshSessionID, profile.persistent ? "1" : "0", profile.supervisorPath, String(profile.configurationRevision)]
             for (index, value) in values.enumerated() {
                 let result: Int32
                 if let value {
@@ -164,6 +176,14 @@ public struct ProfileStorage: Sendable {
     public func saveSnapshot(_ snapshot: RuntimeSnapshot, botID: UUID) throws {
         let payload = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
         try withDatabase { db in
+            if let revision = snapshot.configurationRevision {
+                let statement = try prepare("SELECT 1 FROM bots WHERE id = ? AND configuration_revision = ?", db)
+                defer { sqlite3_finalize(statement) }
+                try bind([botID.uuidString, String(revision)], statement, db)
+                let result = sqlite3_step(statement)
+                if result == SQLITE_DONE { return }
+                guard result == SQLITE_ROW else { throw failure(db) }
+            }
             try write("INSERT INTO runtime_cache(bot_id, payload) VALUES (?, ?) ON CONFLICT(bot_id) DO UPDATE SET payload=excluded.payload", [botID.uuidString, payload], db)
         }
     }
@@ -197,8 +217,8 @@ public struct ProfileStorage: Sendable {
         }
     }
 
-    private func backup(_ db: OpaquePointer) throws {
-        let path = url.path + ".v1-backup"
+    private func backup(_ db: OpaquePointer, version: Int32) throws {
+        let path = url.path + ".v\(version)-backup"
         if FileManager.default.fileExists(atPath: path) { return }
         var destination: OpaquePointer?
         guard sqlite3_open(path, &destination) == SQLITE_OK, let destination else {

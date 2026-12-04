@@ -914,6 +914,49 @@ struct RecoveryTests {
         try storage.save([])
         expectTrue(try storage.loadSnapshot(profile.id) == nil)
     }
+    func testConfigurationRevisionRejectsStaleSnapshot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        var profile = ServerProfile()
+        profile.host = "server"; profile.directory = "/project"; profile.lastThreadID = "history"
+        try storage.save([profile])
+        let runtime = SessionStore(profile: profile, storage: storage)
+        runtime.draft = "old configuration draft"
+        let stale = runtime.snapshot()
+        try storage.saveSnapshot(stale, botID: profile.id)
+        let bots = BotsStore(storage: storage)
+        profile.name = "renamed"
+        try bots.saveProfile(profile)
+        expectEqual(try storage.load().first?.lastThreadID, "history")
+        expectEqual(try storage.loadSnapshot(profile.id)?.draft, stale.draft)
+        profile.host = "different-server"
+        try bots.saveProfile(profile)
+        expectEqual(try storage.load().first?.configurationRevision, 2)
+        expectTrue(try storage.loadSnapshot(profile.id) == nil)
+        try storage.saveSnapshot(stale, botID: profile.id)
+        expectTrue(try storage.loadSnapshot(profile.id) == nil)
+        expectTrue(try storage.load().first?.lastThreadID == nil)
+    }
+    func testV2UpgradePreservesHistory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("bots.sqlite")
+        let storage = ProfileStorage(url: url)
+        var profile = ServerProfile()
+        profile.host = "server"; profile.directory = "/project"
+        try storage.save([profile])
+        let runtime = SessionStore(profile: profile, storage: storage)
+        runtime.draft = "v2 cached draft"
+        try storage.saveSnapshot(runtime.snapshot(), botID: profile.id)
+        var db: OpaquePointer?
+        expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; PRAGMA user_version=2", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        expectEqual(try storage.load(), [profile])
+        expectEqual(try storage.loadSnapshot(profile.id)?.draft, "v2 cached draft")
+        expectTrue(FileManager.default.fileExists(atPath: url.path + ".v2-backup"))
+    }
     func testV1UpgradeBacksUpAndPreservesIdentity() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -924,7 +967,7 @@ struct RecoveryTests {
         try storage.save([profile])
         var db: OpaquePointer?
         expectEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        expectEqual(sqlite3_exec(db, "DROP TABLE runtime_cache; DROP TABLE app_state; PRAGMA user_version=1", nil, nil, nil), SQLITE_OK)
+        expectEqual(sqlite3_exec(db, "DROP TABLE runtime_cache; DROP TABLE app_state; ALTER TABLE bots DROP COLUMN persistent; ALTER TABLE bots DROP COLUMN supervisor_path; ALTER TABLE bots DROP COLUMN configuration_revision; PRAGMA user_version=1", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         expectEqual(try storage.load(), [profile])
         expectTrue(FileManager.default.fileExists(atPath: url.path + ".v1-backup"))
@@ -937,6 +980,83 @@ struct RecoveryTests {
         expectEqual(sqlite3_step(statement), SQLITE_ROW)
         expectEqual(sqlite3_column_int(statement, 0), 1)
         sqlite3_finalize(statement); sqlite3_close(backup)
+    }
+}
+
+@MainActor
+struct SupervisorIntegrationTests {
+    func testSwiftClientDetachesAndResumesLiveTask() async throws {
+        try await verify(.dsh)
+        try await verify(.codex)
+    }
+    private func verify(_ kind: AgentKind) async throws {
+        let root = URL(fileURLWithPath: "/tmp/bots-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let script = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("supervisor/bots_supervisor.py").path
+        let fixture = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("supervisor/fixtures/acp_backend.py")
+        let executable = root.appendingPathComponent("backend")
+        try FileManager.default.copyItem(at: fixture, to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let socket = root.appendingPathComponent("socket").path
+        let service = Process()
+        service.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        service.arguments = ["python3", script, "serve", "--socket", socket, "--state", root.appendingPathComponent("state").path]
+        let diagnostics = Pipe()
+        service.standardError = diagnostics
+        try service.run()
+        defer {
+            if service.isRunning { service.terminate(); service.waitUntilExit() }
+            try? FileManager.default.removeItem(at: root)
+        }
+        for _ in 0..<200 {
+            if FileManager.default.fileExists(atPath: socket) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        expectTrue(service.isRunning)
+        let storage = ProfileStorage(url: root.appendingPathComponent("bots.sqlite"))
+        var profile = ServerProfile()
+        profile.host = "server"; profile.directory = root.path; profile.backend = kind
+        profile.persistent = true; profile.dshPath = executable.path; profile.codexPath = executable.path
+        try storage.save([profile])
+        let factory: (ServerProfile) throws -> any Transport = { profile in
+            try SupervisorTransport(profile: profile, transport: ProcessTransport(executable: "/usr/bin/env", arguments: ["python3", script, "proxy", "--socket", socket]))
+        }
+        let first = SessionStore(profile: profile, storage: storage, makeTransport: factory)
+        await first.connect()
+        expectTrue(first.connected)
+        expectTrue(await first.send("complete this task"))
+        for _ in 0..<200 {
+            if !first.prompts.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let oldPrompt = try requireValue(first.prompts.first)
+        let saved = first.snapshot()
+        expectTrue(saved.supervisorRunID != nil)
+        expectTrue(await first.disconnectGracefully())
+        expectTrue(first.requiresRemoteStop)
+        try await Task.sleep(for: .milliseconds(50))
+        let second = SessionStore(profile: try requireValue(storage.load().first), storage: storage, makeTransport: factory)
+        defer { second.disconnect() }
+        second.restore(saved)
+        await second.connect()
+        expectTrue(second.connected)
+        expectTrue(second.running)
+        expectEqual(second.snapshot().supervisorRunID, saved.supervisorRunID)
+        let currentPrompt = try requireValue(second.prompts.first)
+        second.answer(oldPrompt, accept: true)
+        expectEqual(second.prompts.count, 1)
+        second.answer(currentPrompt, accept: true)
+        for _ in 0..<200 {
+            if !second.running { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        expectFalse(second.running)
+        expectTrue(second.timeline.entries.contains { $0.text == "done" })
+        expectEqual(second.timeline.entries.filter { $0.kind == "userMessage" }.count, 1)
+        expectEqual(try String(contentsOf: root.appendingPathComponent("executions"), encoding: .utf8), "executed\n")
+        await second.stopBot()
+        expectFalse(second.connected)
+        expectFalse(second.requiresRemoteStop)
     }
 }
 
@@ -998,7 +1118,10 @@ struct CoreChecks {
         let dsh = DshTests()
         let switching = ConnectionSwitchTests()
         let tests: [(String, @MainActor () async throws -> Void)] = [
+            ("Swift Supervisor client live detach and task recovery", { try await SupervisorIntegrationTests().testSwiftClientDetachesAndResumesLiveTask() }),
             ("SQLite snapshots, profile updates and restart", { try await RecoveryTests().testSnapshotsSurviveProfileUpdatesAndRestart() }),
+            ("SQLite v2 upgrade preserves cached history", { try RecoveryTests().testV2UpgradePreservesHistory() }),
+            ("Configuration revisions reject stale runtime snapshots", { try RecoveryTests().testConfigurationRevisionRejectsStaleSnapshot() }),
             ("SQLite v1 upgrade and backup", { try RecoveryTests().testV1UpgradeBacksUpAndPreservesIdentity() }),
             ("Independent Bot tasks, connections and approvals", { try await MultiBotTests().testIndependentConnectionsTasksAndApprovals() }),
             ("SQLite round trip, permissions and atomic rollback", { try ProfileStorageTests().testRoundTripOrderAndAtomicRollback() }),

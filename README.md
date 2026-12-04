@@ -64,7 +64,9 @@ make smoke
 - `make test`：核心检查，包含原 Codex 回归、旧配置迁移、ACP 信封、审批、取消、消息合并和恢复边界。无需 XCTest 或完整 Xcode。
 - `make test-long`：保持 ACP prompt 超过 30 秒，验证不会被管理请求超时误杀，约需 31 秒。
 - `make smoke`：临时 CODEX_HOME 中的真实本机 Codex 握手及列表检查，不调用模型。
-- `make check`：核心检查与 Release .app 构建。
+- `make check`：核心检查、Supervisor 集成测试与 Release .app 构建。
+- `make test-supervisor`：本地 Unix Socket、代理及常驻后端生命周期测试，不调用模型。
+- `make install-supervisor`：在远端 Linux 仓库副本中显式安装并启动用户服务。
 - `make run`：构建并打开程序。
 
 可显式运行真实远端 DSH 检查：
@@ -81,13 +83,16 @@ make smoke-dsh DSH_HOST=anvildev DSH_PATH=/data/lyy/.nvm/versions/node/v24.21.0/
 
 本次 SQLite 存储改造通过 35 项核心检查及 Release 构建，覆盖事务回滚、旧 JSON 迁移、迁移失败重试和删空后不重复导入。
 
+2026-12-04 持久连接三个阶段通过 41 项 Swift 核心检查、5 项 Supervisor 集成测试、31 秒长请求检查及 Release 构建。测试不调用真实模型，远端服务需按部署指南安装。本轮原生界面控制服务不可用，未实测窗口交互。
+
 ## 手动验证与设计
 
 - [Codex 终端手动验证](docs/manual-verification.md)
 - [DSH ACP 终端手动测试](docs/deepseek-harness-acp-manual-verification.md)
 - [DSH ACP 协议设计及源码依据](docs/deepseek-harness-acp-design.md)
 - [当前客户端架构](DESIGN.md)
-- [Bot 持久连接与重启恢复方案（待实现）](docs/persistent-connections-design.md)
+- [Bot 持久连接与重启恢复方案](docs/persistent-connections-design.md)
+- [持久连接使用与远端服务部署](docs/persistent-connections-operations.md)
 
 JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、空行或中间的真实换行。
 
@@ -95,7 +100,7 @@ JSON 协议按一行一条消息解析，粘贴时不要带 Markdown 围栏、�
 
 Bot 配置及两个后端各自的最近会话 ID 保存在 SQLite 数据库 `~/Library/Application Support/RemoteCodex/bots.sqlite`。首次打开新版时，自动从同目录的 `servers.json` 事务迁移，保留 Bot ID、顺序和最近会话；原 JSON 不修改，作为迁移前备份。迁移成功后只读写数据库，即使删空 Bot 也不会重新导入旧数据。迁移失败时显示错误并回滚，可修复原 JSON 后重试。数据库文件权限为 0600，不保存私钥内容、密码或模型凭据。实际对话上下文仍保存在远端，本地同时保存已见消息、工具记录、输入草稿、最近选中 Bot 及退出前的连接状态。正常退出会提交缓存，重启后恢复页面，并限并发重连此前在线的 Bot；旧任务未确认时显示“结果待确认”，不会自动重发。流式缓存最多有约 150ms 的未提交窗口，崩溃可能丢失该尾批。
 
-两个后端都通过 SSH stdio 启动，不保证断线后任务继续。DSH 正常切换/退出时先关闭会话并保留持久化记录；运行中停止等待后端确认。异常断线后不自动重发任务，避免重复执行。
+每个 Bot 可选直接连接或远端常驻模式。直接模式通过 SSH stdio 启动后端，断线后任务不保证继续；常驻模式需要显式部署远端 Supervisor，Mac 暂离/退出只关闭订阅，后端继续运行并记录事件。两个模式都不自动重发未确认任务；切换 Bot 都不关闭旧连接。部署、升级与边界见上述使用指南。
 
 单条输入限 256 KB，单条协议消息限 16 MB；界面截断超长输出，远端记录不因显示截断而被删除。
 

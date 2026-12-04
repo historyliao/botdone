@@ -6,7 +6,7 @@
 
 三栏布局：左侧管理 Bot 及工作会话，中间显示对话与工具条目，右侧显示模型、任务状态、工具记录、待审批数量和诊断。后端徽标、输入框、回复署名及权限说明随当前 Bot 变化。
 
-BotsStore 持有每个 Bot 独立的 SessionStore 运行实例。切换仅改变选中项，目标未连接时幂等启动；原连接、任务和审批继续保留。输入草稿归属运行实例，异步发送绑定发起时的实例。退出应用汇总所有任务并关闭所有实例。
+BotsStore 持有每个 Bot 独立的 SessionStore 运行实例。切换仅改变选中项，目标未连接时幂等启动；原连接、任务和审批继续保留。输入草稿归属运行实例，异步发送绑定发起时的实例。退出应用汇总所有任务，关闭直接连接；常驻模式只暂离。
 
 新建 Bot → saveProfile → ProfileStorage 事务保存，只追加配置；在线、连接中或执行中不调用 select，不关闭 SSH、不取消任务、不改变审批及当前会话。离线空闲时选中新 Bot。新身份的最近会话 ID 始终清空，已有身份的编辑仍要求断开。编辑表单与审批共用一个 sheet，审批优先且保留表单草稿。
 
@@ -39,7 +39,7 @@ ServerProfile 增加 backend、dshPath、dshProfile 和 lastDshSessionID。旧�
 
 可执行路径为绝对路径时，将其父目录加入远端 PATH，以支持 nvm 的 env node 启动脚本。主机、用户名、端口、profile 和路径均校验，远端命令参数使用 POSIX 单引号转义。
 
-存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 2` 标记当前结构；建表、JSON 迁移及版本标记在同一事务内完成。配置以 upsert 和按 ID 删除事务更新，保留关联缓存；runtime_cache 保存每个 Bot 的会话视图、草稿、在线及结果待确认快照，app_state 保存选中项。v1 升级前写入 .v1-backup。后台串行执行器批量写缓存，退出前刷新，重启限并发恢复原在线 Bot。失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。
+存储使用系统 libsqlite3，`bots` 表按字段保存配置并以 position 保留顺序。数据库路径为 Application Support/RemoteCodex/bots.sqlite，沿用原目录。`PRAGMA user_version = 3` 标记当前结构；建表、JSON 迁移及版本标记在同一事务内完成。配置以 upsert 和按 ID 删除事务更新，保留关联缓存；runtime_cache 保存每个 Bot 的会话视图、草稿、在线及结果待确认快照，app_state 保存选中项。v1/v2 升级前分别写入 .v1-backup/.v2-backup。后台串行执行器批量写缓存，退出前刷新，重启限并发恢复原在线 Bot。失败不会留下部分删除或插入。JSON 保留不再更新，不作为数据库初始化完成后的回退数据源；未知新版本数据库拒绝写入。
 
 ## Codex 生命周期
 
@@ -65,7 +65,7 @@ DSH resume 只恢复上下文，不回放历史。客户端给出明确提示，
 
 所有异步回调检查连接代际；断线使待处理 RPC 失败并清理任务与审批。用户输入在 DSH 本地提交后显示，断线不自动重发。未知后端请求返回错误，不在 Mac 上执行远端工具。
 
-正常断开 DSH 时先取消活动任务、等待结算、关闭会话，再结束 SSH；关闭失败保留可见错误。强制退出允许有界等待后回收本客户端创建的 SSH 子进程，不查杀其他 Agent。两个后端都不保证断线后任务继续。
+直接模式正常断开 DSH 时先取消活动任务、等待结算、关闭会话，再结束 SSH；关闭失败保留可见错误。强制退出允许有界等待后回收本客户端创建的 SSH 子进程，不查杀其他 Agent。直接模式下两个后端都不保证断线后任务继续。
 
 ## 调用链核对
 
@@ -82,6 +82,8 @@ DSH resume 只恢复上下文，不回放历史。客户端给出明确提示，
 
 2026-12-03 已在实际 SwiftUI 窗口验证 DSH 对话、停止、断开和重连后上下文恢复，保留原 Codex 连接。具体命令与功能边界见 README 及 docs 下的两份手动指南。
 
-## 后续设计
+## 持久连接与常驻执行
 
-多 Bot 独立连接、SQLite 恢复及远端常驻执行的拟议改造见 [Bot 持久连接与重启恢复方案](docs/persistent-connections-design.md)。该文档为待实现方案，本文描述当前行为。
+多 Bot 独立连接、SQLite 恢复及远端常驻执行的分阶段设计见 [Bot 持久连接与重启恢复方案](docs/persistent-connections-design.md)。三个阶段已实现；使用与 Linux 用户服务部署见 [操作指南](docs/persistent-connections-operations.md)。
+
+常驻模式使用 SupervisorTransport 将现有后端 RPC 包装为 bots 管理请求。远端 Python Supervisor 独立持有后端 stdio，SQLite 记录事件和请求结果；proxy 仅转发 SSH 与 Unix Socket。客户端重连附着原 run_id，按已持久化游标补事件；审批请求映射到本次运行的上下文并校验控制租约。退出只关闭订阅，停止 Bot 才结束后端。后端调用与本地事务不能原子提交，提交确认不明时不自动重试。配置修订号阻止旧运行实例的迟到快照覆盖新配置缓存。

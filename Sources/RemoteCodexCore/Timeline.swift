@@ -83,7 +83,7 @@ public struct Timeline: Codable, Sendable {
     }
 }
 
-public struct ThreadSummary: Identifiable, Equatable, Sendable {
+public struct ThreadSummary: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let directory: String

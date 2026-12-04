@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if store?.hasActiveTasks == true {
             let alert = NSAlert()
             alert.messageText = "退出 bots？"
-            alert.informativeText = "当前仍有任务或请求。退出将关闭 SSH 连接，远端任务不保证继续。需要停止任务时，请先返回并点击停止。"
+            alert.informativeText = "当前仍有任务或请求。常驻 Bot 将继续在远端运行；直接连接的 Bot 会断开，任务不保证继续。需要停止任务时，请先返回并点击停止。"
             alert.addButton(withTitle: "返回")
             alert.addButton(withTitle: "退出")
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
@@ -41,7 +41,7 @@ struct BotsApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("新建 Bot") { NotificationCenter.default.post(name: .newBotRequested, object: nil) }
                     .keyboardShortcut("n")
-                Button("新建会话") { Task { await store.active.newThread() } }
+                Button("新建会话") { let runtime = store.active; Task { await runtime.newThread() } }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(!store.active.connected || store.active.locked)
             }

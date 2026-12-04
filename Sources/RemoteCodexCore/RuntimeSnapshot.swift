@@ -6,6 +6,11 @@ public struct RuntimeSnapshot: Codable, Sendable {
     public var wasConnected: Bool
     public var taskUncertain: Bool
     public var draft: String
+    public var remoteStopped: Bool?
+    public var threads: [ThreadSummary]?
+    public var configurationRevision: Int?
+    public var supervisorRunID: String?
+    public var supervisorSequence: Int?
     public var model: String
     public init(activeSessionID: String?, sessions: [String: Timeline], wasConnected: Bool, taskUncertain: Bool, draft: String, model: String) {
         self.activeSessionID = activeSessionID
@@ -20,6 +25,12 @@ public struct RuntimeSnapshot: Codable, Sendable {
 actor RuntimePersistence {
     let storage: ProfileStorage
     init(_ storage: ProfileStorage) { self.storage = storage }
-    func save(_ snapshot: RuntimeSnapshot, id: UUID) throws { try storage.saveSnapshot(snapshot, botID: id) }
-    func select(_ id: UUID?) throws { try storage.saveSelection(id) }
+    func save(_ snapshot: RuntimeSnapshot, id: UUID) throws {
+        guard !Task.isCancelled else { return }
+        try storage.saveSnapshot(snapshot, botID: id)
+    }
+    func select(_ id: UUID?) throws {
+        guard !Task.isCancelled else { return }
+        try storage.saveSelection(id)
+    }
 }

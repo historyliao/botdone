@@ -30,11 +30,15 @@ public final class DshACPClient {
         let result = try await rpc.request("initialize", .object([
             "protocolVersion": .number(1),
             "clientCapabilities": .object(["fs": .object(["readTextFile": .bool(false), "writeTextFile": .bool(false)]), "terminal": .bool(false)]),
-            "clientInfo": .object(["name": .string("bots"), "version": .string("0.3.0")])
+            "clientInfo": .object(["name": .string("bots"), "version": .string("0.4.0")])
         ]))
         guard result["protocolVersion"] == .number(1) else { throw ClientError("DSH 返回了不支持的 ACP 版本。") }
         capabilities = result["agentCapabilities"]
         return result["agentInfo"]["name"].string ?? "DeepSeek Harness"
+    }
+    public func attach(sessionID: String, configOptions: [JSON]) {
+        activeSessionID = sessionID
+        self.configOptions = configOptions
     }
     public func list(cwd: String, cursor: String?) async throws -> JSON {
         guard canList else { return .object(["sessions": .array([])]) }

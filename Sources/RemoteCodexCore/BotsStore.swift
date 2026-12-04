@@ -8,6 +8,7 @@ public final class BotsStore: ObservableObject {
     @Published public var errorMessage: String?
     private var runtimes: [UUID: SessionStore] = [:]
     private var observations: [UUID: AnyCancellable] = [:]
+    private var selectionSave: Task<Void, Never>?
     private var saves: [UUID: Task<Void, Never>] = [:]
     private var restoreIDs: [UUID] = []
     private var restored = false
@@ -56,7 +57,8 @@ public final class BotsStore: ObservableObject {
     public func select(_ id: UUID) {
         guard runtimes[id] != nil else { return }
         selectedID = id
-        Task { do { try await persistence.select(id) } catch { errorMessage = error.localizedDescription } }
+        selectionSave?.cancel()
+        selectionSave = Task { do { try await persistence.select(id) } catch { errorMessage = error.localizedDescription } }
     }
 
     public func activate(_ id: UUID) async {
@@ -74,12 +76,32 @@ public final class BotsStore: ObservableObject {
             throw ClientError("请先断开目标 Bot 再编辑运行配置。")
         }
         var profile = input
-        profile.lastThreadID = nil
-        profile.lastDshSessionID = nil
         var updated = try storage.load()
-        if let index = updated.firstIndex(where: { $0.id == profile.id }) { updated[index] = profile }
-        else { updated.append(profile) }
-        try storage.save(updated)
+        var resetCache = false
+        if let index = updated.firstIndex(where: { $0.id == profile.id }) {
+            var original = updated[index]
+            original.name = profile.name
+            original.lastThreadID = nil
+            original.lastDshSessionID = nil
+            var candidate = profile
+            candidate.lastThreadID = nil
+            candidate.lastDshSessionID = nil
+            candidate.configurationRevision = original.configurationRevision
+            resetCache = original != candidate
+            if resetCache, runtimes[profile.id]?.requiresRemoteStop == true {
+                throw ClientError("远端 Bot 可能仍在运行，请重新连接并停止 Bot 后再修改配置。")
+            }
+            profile.configurationRevision = updated[index].configurationRevision + (resetCache ? 1 : 0)
+            profile.lastThreadID = resetCache ? nil : updated[index].lastThreadID
+            profile.lastDshSessionID = resetCache ? nil : updated[index].lastDshSessionID
+            updated[index] = profile
+        } else {
+            profile.lastThreadID = nil
+            profile.lastDshSessionID = nil
+            updated.append(profile)
+        }
+        try storage.save(updated, clearingCaches: resetCache ? [profile.id] : [])
+        saves.removeValue(forKey: profile.id)?.cancel()
         profiles = updated
         install(profile)
         if selectedID == nil || (!existing && !runtimes.values.contains { $0.connected || $0.locked }) { select(profile.id) }
@@ -87,6 +109,10 @@ public final class BotsStore: ObservableObject {
 
     public func removeSelected() {
         guard let id = selectedID, let runtime = runtimes[id], !runtime.connected, !runtime.locked else { return }
+        if runtime.requiresRemoteStop {
+            errorMessage = "远端 Bot 可能仍在运行，请重新连接并停止 Bot 后再删除。"
+            return
+        }
         do {
             let updated = try storage.load().filter { $0.id != id }
             try storage.save(updated)
@@ -110,6 +136,7 @@ public final class BotsStore: ObservableObject {
     }
 
     public func flush() async {
+        selectionSave?.cancel()
         for save in saves.values { save.cancel() }
         saves = [:]
         for (id, runtime) in runtimes {

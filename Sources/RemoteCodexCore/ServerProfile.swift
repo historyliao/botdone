@@ -20,6 +20,9 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
     public var backend: AgentKind = .codex
     public var dshPath = "dsh"
     public var dshProfile = "acp"
+    public var configurationRevision = 1
+    public var persistent = false
+    public var supervisorPath = "~/.local/lib/bots/bots_supervisor.py"
     public var lastDshSessionID: String?
     public var lastThreadID: String?
     public var executablePath: String {
@@ -34,7 +37,7 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, user, port, identityFile, codexPath, directory, lastThreadID
-        case backend, dshPath, dshProfile, lastDshSessionID
+        case backend, dshPath, dshProfile, lastDshSessionID, persistent, supervisorPath, configurationRevision
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,6 +50,9 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
         codexPath = try values.decode(String.self, forKey: .codexPath)
         directory = try values.decode(String.self, forKey: .directory)
         lastThreadID = try values.decodeIfPresent(String.self, forKey: .lastThreadID)
+        configurationRevision = try values.decodeIfPresent(Int.self, forKey: .configurationRevision) ?? 1
+        persistent = try values.decodeIfPresent(Bool.self, forKey: .persistent) ?? false
+        supervisorPath = try values.decodeIfPresent(String.self, forKey: .supervisorPath) ?? "~/.local/lib/bots/bots_supervisor.py"
         backend = try values.decodeIfPresent(AgentKind.self, forKey: .backend) ?? .codex
         dshPath = try values.decodeIfPresent(String.self, forKey: .dshPath) ?? "dsh"
         dshProfile = try values.decodeIfPresent(String.self, forKey: .dshProfile) ?? "acp"
@@ -81,6 +87,16 @@ public struct ServerProfile: Codable, Identifiable, Equatable, Sendable {
 
     public static func quote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+    }
+
+    public func supervisorArguments() throws -> [String] {
+        var args = try sshArguments()
+        guard !supervisorPath.isEmpty, !supervisorPath.contains("\n"), !supervisorPath.contains("\0") else {
+            throw ClientError("Supervisor 路径无效。")
+        }
+        let path = supervisorPath.hasPrefix("~/") ? "\"$HOME\"/" + Self.quote(String(supervisorPath.dropFirst(2))) : Self.quote(supervisorPath)
+        args[args.count - 1] = "exec python3 " + path + " proxy"
+        return args
     }
 
     public func sshArguments() throws -> [String] {

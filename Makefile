@@ -2,7 +2,7 @@ SWIFT ?= swift
 APP := dist/bots.app
 CODEX ?= codex
 
-.PHONY: all build app test test-long check smoke smoke-dsh run clean
+.PHONY: all build app test test-long check smoke smoke-dsh run clean test-supervisor install-supervisor
 all: app
 build:
 	$(SWIFT) build -c release --product Bots
@@ -15,7 +15,11 @@ test:
 	$(SWIFT) run CoreChecks
 test-long:
 	$(SWIFT) run CoreChecks --long-prompt
-check: test app
+test-supervisor:
+	python3 -m unittest discover -s supervisor -p 'test_*.py' -v
+install-supervisor:
+	sh supervisor/install.sh
+check: test test-supervisor app
 smoke:
 	python3 scripts/smoke.py "$(CODEX)"
 smoke-dsh:
