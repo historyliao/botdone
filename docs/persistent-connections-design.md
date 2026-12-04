@@ -18,16 +18,16 @@
 
 | 代码事实 | 影响 | 依据 |
 | --- | --- | --- |
-| SessionStore 只有一组 rpc、dsh、任务和消息状态 | 多个 Bot 配置共用一个运行槽位 | [SessionStore.swift](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L20-L38) |
-| switchConnection 先 disconnectGracefully，再 select、connect | 切回旧 Bot 必须重连；运行中不允许切换 | [切换逻辑](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L100-L115) |
-| disconnect 关闭 RPC 并清空任务、审批和会话视图缓存 | 不能靠缓存连接对象完成恢复 | [断开逻辑](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L186-L204) |
-| SSH 直接 exec codex app-server 或 dsh | 后端 stdio 与该 SSH 通道绑定 | [SSH 参数](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/ServerProfile.swift#L86-L98) |
-| ProcessTransport.close 终止本地 SSH 子进程 | 当前关闭流程不具备 detach 语义 | [Transport.swift](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/Transport.swift#L108-L119) |
-| 退出程序只关闭一个 SessionStore | 多运行实例改造后需调整全部退出路径 | [应用退出](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodex/RemoteCodexApp.swift#L5-L24) |
-| SQLite 只存 Bot 配置及最近会话 ID | 未保存消息、选中项、任务快照或事件游标 | [ProfileStorage.swift](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/ProfileStorage.swift#L7-L14)、[建表和迁移](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/ProfileStorage.swift#L66-L95) |
-| DSH 的恢复、列表、关闭按能力协商；恢复提示不回放历史 | 需要本地已见消息缓存；不能假设任意 ACP 后端都支持恢复 | [DshACPClient.swift](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/DshACPClient.swift#L29-L72)、[会话安装](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L542-L550) |
+| SessionStore 只有一组 rpc、dsh、任务和消息状态 | 多个 Bot 配置共用一个运行槽位 | [SessionStore.swift](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L20-L38) |
+| switchConnection 先 disconnectGracefully，再 select、connect | 切回旧 Bot 必须重连；运行中不允许切换 | [切换逻辑](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L100-L115) |
+| disconnect 关闭 RPC 并清空任务、审批和会话视图缓存 | 不能靠缓存连接对象完成恢复 | [断开逻辑](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L186-L204) |
+| SSH 直接 exec codex app-server 或 dsh | 后端 stdio 与该 SSH 通道绑定 | [SSH 参数](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/ServerProfile.swift#L86-L98) |
+| ProcessTransport.close 终止本地 SSH 子进程 | 当前关闭流程不具备 detach 语义 | [Transport.swift](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/Transport.swift#L108-L119) |
+| 退出程序只关闭一个 SessionStore | 多运行实例改造后需调整全部退出路径 | [应用退出](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodex/RemoteCodexApp.swift#L5-L24) |
+| SQLite 只存 Bot 配置及最近会话 ID | 未保存消息、选中项、任务快照或事件游标 | [ProfileStorage.swift](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/ProfileStorage.swift#L7-L14)、[建表和迁移](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/ProfileStorage.swift#L66-L95) |
+| DSH 的恢复、列表、关闭按能力协商；恢复提示不回放历史 | 需要本地已见消息缓存；不能假设任意 ACP 后端都支持恢复 | [DshACPClient.swift](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/DshACPClient.swift#L29-L72)、[会话安装](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L542-L550) |
 
-当前 DSH 正常断开会尝试取消任务、等待结算并关闭会话，见 [disconnectGracefully](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L620-L643)。远端常驻模式不能复用这条路径来实现“退出但继续运行”。
+当前 DSH 正常断开会尝试取消任务、等待结算并关闭会话，见 [disconnectGracefully](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L620-L643)。远端常驻模式不能复用这条路径来实现“退出但继续运行”。
 
 ## 3. Mac 多 Bot 运行架构
 
@@ -94,7 +94,7 @@ SwiftUI
 | task_snapshots | `(bot_id, task_id)`；会话、最后已知状态、请求标识、更新时间 |
 | sync_cursors | `(bot_id, run_id)`；远端事件已提交序号，仅常驻模式使用 |
 
-现有 `ProfileStorage.replace` 会先 `DELETE FROM bots` 再插入全量配置，见 [ProfileStorage.swift](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/ProfileStorage.swift#L105-L123)。增加关联表前必须改成按 Bot 增改删；不能直接加级联删除，否则保存最近会话也会删除全部历史。最近会话更新、修改 Bot、删除 Bot 应拆成独立方法，由同一个数据库写入执行器串行处理。
+现有 `ProfileStorage.replace` 会先 `DELETE FROM bots` 再插入全量配置，见 [ProfileStorage.swift](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/ProfileStorage.swift#L105-L123)。增加关联表前必须改成按 Bot 增改删；不能直接加级联删除，否则保存最近会话也会删除全部历史。最近会话更新、修改 Bot、删除 Bot 应拆成独立方法，由同一个数据库写入执行器串行处理。
 
 消息按稳定 entry_id 更新，流式增量短周期批量落盘，任务完成、断开和退出前提交尾批；异常崩溃可能损失尚未提交的直接连接模式增量。远端事件写入、界面投影更新和游标推进在同一事务提交，重连可补齐未提交事件。缓存仅用于展示，不拼回 prompt，也不代替远端模型上下文。默认保留所有已接收记录，清理历史需显式操作。
 
@@ -174,7 +174,7 @@ Codex 与 DSH 分别实现审批、取消、恢复和关闭适配。DSH 的 sess
 
 每个 Bot 独立指数退避，建议 1、2、4、8 秒递增至 30 秒并加抖动；同一 Bot 只能有一个连接尝试。用户主动断开后停止重连，显式重新连接才能恢复。全局限制连接建立并发，默认 3 个，避免启动时大量 SSH。
 
-认证失败、主机指纹变化、程序不存在、协议不兼容暂停自动重试并提示处理；普通网络错误继续退避。保留当前 StrictHostKeyChecking 和 SSH 密钥行为。已有 keepalive 只能帮助发现断线，不能保证进程存活，见 [SSH 参数](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/ServerProfile.swift#L86-L98)。
+认证失败、主机指纹变化、程序不存在、协议不兼容暂停自动重试并提示处理；普通网络错误继续退避。保留当前 StrictHostKeyChecking 和 SSH 密钥行为。已有 keepalive 只能帮助发现断线，不能保证进程存活，见 [SSH 参数](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/ServerProfile.swift#L86-L98)。
 
 所有异步回调捕获 bot_id 与连接 epoch，只更新其拥有的 Runtime；迟到事件不得写入新连接。断线不清空已保存消息。单个 Bot 故障不能取消其他 Bot、关闭全局数据库或阻塞侧栏切换。
 
@@ -191,7 +191,7 @@ Codex 与 DSH 分别实现审批、取消、恢复和关闭适配。DSH 的 sess
 | 退出应用 -> disconnectGracefully | 遍历所有 Runtime，按模式 close 或 detach | 全部缓存落盘；常驻模式不误调用 session/close；直接模式不遗漏后台任务 |
 | schema 升级 | 增量迁移与配置写入重构一起交付 | 失败回滚并保留 v1 Bot；已初始化数据库不再导入 JSON |
 
-当前入口对应 [ContentView](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodex/ContentView.swift#L78-L119)、[审批响应](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L508-L530) 和 [应用退出](https://github.com/historyliao/bots/blob/7db2682/Sources/RemoteCodex/RemoteCodexApp.swift#L5-L24)。这是实现前必须重新核对的调用链，不应只删除切换中的 disconnect 调用。
+当前入口对应 [ContentView](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodex/ContentView.swift#L78-L119)、[审批响应](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodexCore/SessionStore.swift#L508-L530) 和 [应用退出](https://github.com/historyliao/botdone/blob/7db2682/Sources/RemoteCodex/RemoteCodexApp.swift#L5-L24)。这是实现前必须重新核对的调用链，不应只删除切换中的 disconnect 调用。
 
 ## 8. 实施顺序与验收
 

@@ -261,11 +261,11 @@ DSH 列表按源码中的创建时间及 ID 排序，只返回持久化且可恢
 [D16]: https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/packages/acp/acp/src/index.ts#L374-L436
 [A1]: https://github.com/agentclientprotocol/typescript-sdk/blob/e6463f444093ed7c5f1cc937c3f32afb5853e906/src/jsonrpc.ts#L1099-L1152
 [A2]: https://github.com/agentclientprotocol/typescript-sdk/blob/e6463f444093ed7c5f1cc937c3f32afb5853e906/src/stream.ts#L31-L60
-[C1]: https://github.com/historyliao/bots/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/Transport.swift#L15-L120
-[C2]: https://github.com/historyliao/bots/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/ServerProfile.swift#L3-L70
-[C3]: https://github.com/historyliao/bots/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/RPCClient.swift#L29-L94
-[C4]: https://github.com/historyliao/bots/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/SessionStore.swift#L148-L411
-[C5]: https://github.com/historyliao/bots/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodex/ContentView.swift#L217-L250
-[C6]: https://github.com/historyliao/bots/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/Timeline.swift#L17-L95
+[C1]: https://github.com/historyliao/botdone/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/Transport.swift#L15-L120
+[C2]: https://github.com/historyliao/botdone/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/ServerProfile.swift#L3-L70
+[C3]: https://github.com/historyliao/botdone/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/RPCClient.swift#L29-L94
+[C4]: https://github.com/historyliao/botdone/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/SessionStore.swift#L148-L411
+[C5]: https://github.com/historyliao/botdone/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodex/ContentView.swift#L217-L250
+[C6]: https://github.com/historyliao/botdone/blob/e19d368778426fdb1a57f71e10f9f89edc7ff5bb/Sources/RemoteCodexCore/Timeline.swift#L17-L95
 
 CLI profile 自动初始化的依据另见 [CLI README](https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/apps/cli/README.md#entry-modes)。DSH 注册的完整方法及连接关闭行为见 [index.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4878cdabd87d4041bdaff61d04c966883b9fd07a/packages/acp/acp/src/index.ts#L374-L436)。

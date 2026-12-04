@@ -1,4 +1,15 @@
-# bots
+# BotDone
+
+**You Set Goals. We Get Things Done.**
+
+An Organized Team of Autonomous Agents.
+
+- Define your agents.
+- Organize their work.
+- Let them collaborate.
+- Get things done.
+
+仓库：[historyliao/botdone](https://github.com/historyliao/botdone)。BotDone 面向固定 Agent 团队的项目协作；当前版本由用户确认工作分派与验收。macOS 构建产物暂沿用 `dist/bots.app`，运行路径与现有数据目录见下文。
 
 原生 macOS 多 Agent 团队工作台。固定成员使用 **Codex** 或 **DeepSeek Harness（DSH ACP）**，在远端项目目录中协作执行任务。
 
