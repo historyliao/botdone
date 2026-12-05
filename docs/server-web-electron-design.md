@@ -1,5 +1,7 @@
 # BotDone 前后端与 Electron 架构
 
+当前传输已调整为 Server 直接 WSS 连接远端机器，SSH 仅用于部署与管理；以 [直连传输方案](direct-botdoned-transport.md) 为准。
+
 > Server 用户认证已移除：浏览器和 Electron 直接连接，不需要 token/Cookie。回环监听及 Host/Origin 校验保留，执行节点认证不变。历史认证设计不再适用。
 
 > 当前约束以文末“独立客户端修订”为准：Electron 与 Server 独立部署和运行。前文的本机自动启动方案为上一阶段记录，已被替代。

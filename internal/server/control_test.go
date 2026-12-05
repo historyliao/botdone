@@ -309,7 +309,8 @@ func TestRealDaemonConversationPermissionAndReconnect(t *testing.T) {
 			m.CodexPath = wrapper
 			m.DshPath = wrapper
 			m.Directory = t.TempDir()
-			m.DaemonURL = ep.URL
+			m.Host = "127.0.0.1"
+			m.DaemonURL = ""
 			if _, e = a.Action(Action{Type: "save-member", Member: m}); e != nil {
 				t.Fatal(e)
 			}

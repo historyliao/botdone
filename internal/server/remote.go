@@ -8,9 +8,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"sync"
 	"time"
 )
@@ -26,11 +26,9 @@ type remote struct {
 	writeMu sync.Mutex
 	pending map[string]chan response
 	conn    *websocket.Conn
-	tunnel  *exec.Cmd
 	ready   chan struct{}
 	done    chan struct{}
 	once    sync.Once
-	reap    sync.Once
 	err     error
 	lease   string
 	initial Object
@@ -44,20 +42,7 @@ func (p *remote) close() {
 		if p.conn != nil {
 			p.conn.Close()
 		}
-		if p.tunnel != nil && p.tunnel.Process != nil {
-			p.tunnel.Process.Kill()
-		}
 		p.mu.Unlock()
-	})
-}
-func (p *remote) waitTunnel() {
-	p.reap.Do(func() {
-		p.mu.Lock()
-		t := p.tunnel
-		p.mu.Unlock()
-		if t != nil {
-			t.Wait()
-		}
 	})
 }
 func (p *remote) call(ctx context.Context, method string, params Object) (Object, error) {
@@ -141,7 +126,6 @@ func (a *App) ensureRemote(key string) (*remote, error) {
 	close(p.ready)
 	if e != nil {
 		p.close()
-		p.waitTunnel()
 		a.mu.Lock()
 		if a.peers[key] == p {
 			delete(a.peers, key)
@@ -177,23 +161,14 @@ func (p *remote) open(m Member, ep endpoint, saved Runtime) error {
 			return e
 		}
 	} else {
-		local, cmd, e := p.app.tunnel(m, address.Hostname(), address.Port())
-		if e != nil {
-			return e
+		host, err := sshHostname(p.app.ctx, m)
+		if err != nil {
+			return err
 		}
-		p.mu.Lock()
-		p.tunnel = cmd
-		p.mu.Unlock()
-		select {
-		case <-p.done:
-			cmd.Process.Kill()
-			p.waitTunnel()
-			return fmt.Errorf("连接已取消")
-		default:
-		}
-		address.Host = local
+		address.Host = net.JoinHostPort(host, address.Port())
 		address.Path = "/ws"
 	}
+
 	dialer := websocket.Dialer{HandshakeTimeout: 20 * time.Second, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
 		if len(cs.PeerCertificates) == 0 || !bytes.Equal(cs.PeerCertificates[0].Raw, raw) {
 			return fmt.Errorf("botdoned 证书与 SSH 提供的身份不一致")
@@ -205,7 +180,7 @@ func (p *remote) open(m Member, ep endpoint, saved Runtime) error {
 	defer cancel()
 	conn, _, e := dialer.DialContext(ctx, address.String(), http.Header{"Authorization": []string{"Bearer " + ep.Token}})
 	if e != nil {
-		return e
+		return fmt.Errorf("直连 botdoned %s 失败，请检查监听地址、端口及网络可达性：%w", address.Host, e)
 	}
 	conn.SetReadLimit(16 << 20)
 	p.mu.Lock()
@@ -214,13 +189,7 @@ func (p *remote) open(m Member, ep endpoint, saved Runtime) error {
 	select {
 	case <-p.done:
 		conn.Close()
-		p.mu.Lock()
-		tunnel := p.tunnel
-		p.mu.Unlock()
-		if tunnel != nil {
-			tunnel.Process.Kill()
-			p.waitTunnel()
-		}
+
 		return fmt.Errorf("连接已取消")
 	default:
 	}
@@ -272,7 +241,6 @@ func (p *remote) open(m Member, ep endpoint, saved Runtime) error {
 func (p *remote) read() {
 	defer func() {
 		p.close()
-		p.waitTunnel()
 		a := p.app
 		a.mu.Lock()
 		if a.peers[p.key] == p {

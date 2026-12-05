@@ -103,7 +103,7 @@ func loadConfig(root string) (config, error) {
 		}
 		certPath, keyPath := filepath.Join(root, "credentials/server.pem"), filepath.Join(root, "credentials/server.key")
 		if pair, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
-			c = config{Listen: "127.0.0.1:0", Token: identity() + identity(), Certificate: base64.StdEncoding.EncodeToString(pair.Certificate[0]), PermissionTimeout: 300}
+			c = config{Listen: "0.0.0.0:0", Token: identity() + identity(), Certificate: base64.StdEncoding.EncodeToString(pair.Certificate[0]), PermissionTimeout: 300}
 			if err = privateFile(path, []byte(encoded(c))); err != nil {
 				return c, err
 			}
@@ -134,7 +134,7 @@ func loadConfig(root string) (config, error) {
 		if e = privateFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})); e != nil {
 			return c, e
 		}
-		c = config{Listen: "127.0.0.1:0", Token: identity() + identity(), Certificate: base64.StdEncoding.EncodeToString(der), PermissionTimeout: 300}
+		c = config{Listen: "0.0.0.0:0", Token: identity() + identity(), Certificate: base64.StdEncoding.EncodeToString(der), PermissionTimeout: 300}
 		if e = privateFile(path, []byte(encoded(c))); e != nil {
 			return c, e
 		}
@@ -207,6 +207,21 @@ func control(root, method string) (object, error) {
 	return result, nil
 }
 
+func directListen(address string) string {
+	host, port, e := net.SplitHostPort(address)
+	if e != nil {
+		return address
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && ip.IsLoopback() {
+		host = "::"
+		if ip.To4() != nil {
+			host = "0.0.0.0"
+		}
+	}
+	return net.JoinHostPort(host, port)
+}
+
 func serve(root string) error {
 	c, e := loadConfig(root)
 	if e != nil {
@@ -225,7 +240,13 @@ func serve(root string) error {
 		return e
 	}
 	defer service.db.Close()
-	listener, e := net.Listen("tcp", c.Listen)
+	listen := directListen(c.Listen)
+	network := "tcp"
+	listenHost, _, _ := net.SplitHostPort(listen)
+	if ip := net.ParseIP(listenHost); ip != nil && ip.To4() != nil {
+		network = "tcp4"
+	}
+	listener, e := net.Listen(network, listen)
 	if e != nil {
 		return e
 	}

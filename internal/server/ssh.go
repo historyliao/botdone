@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,38 +167,21 @@ func (a *App) deferredUpgrade(m Member) {
 	}
 }
 
-func (a *App) tunnel(m Member, remoteHost, port string) (string, *exec.Cmd, error) {
-	ln, e := net.Listen("tcp", "127.0.0.1:0")
+func sshHostname(parent context.Context, m Member) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	args := append(sshOptions(m), "-G", "--", m.Host)
+	raw, e := exec.CommandContext(ctx, "ssh", args...).Output()
 	if e != nil {
-		return "", nil, e
+		return "", fmt.Errorf("读取 SSH 主机配置失败：%w", e)
 	}
-	address := ln.Addr().String()
-	ln.Close()
-	forward := address + ":" + net.JoinHostPort(remoteHost, port)
-	args := append(sshOptions(m), "-N", "-o", "ExitOnForwardFailure=yes", "-L", forward, "--", m.Host)
-	cmd := exec.CommandContext(a.ctx, "ssh", args...)
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
-	if e = cmd.Start(); e != nil {
-		return "", nil, e
-	}
-	for i := 0; i < 100; i++ {
-		c, e := net.DialTimeout("tcp", address, 50*time.Millisecond)
-		if e == nil {
-			c.Close()
-			return address, cmd, nil
-		}
-		select {
-		case <-a.ctx.Done():
-			cmd.Process.Kill()
-			cmd.Wait()
-			return "", nil, a.ctx.Err()
-		case <-time.After(50 * time.Millisecond):
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "hostname" {
+			return fields[1], nil
 		}
 	}
-	cmd.Process.Kill()
-	cmd.Wait()
-	return "", nil, fmt.Errorf("SSH 隧道启动超时")
+	return "", fmt.Errorf("SSH 配置未返回实际主机地址")
 }
 func (a *App) manage(v Action) (any, error) {
 	s := a.Snapshot()

@@ -12,6 +12,7 @@ import struct
 import tempfile
 import unittest
 import uuid
+from urllib.parse import urlsplit
 
 SCRIPT = Path(__file__).resolve().parents[2] / '.build/daemon/botdoned-host'
 FAKE = Path(__file__).resolve().parents[2].joinpath('internal/botdoned/testdata/acp_backend.py').read_text()
@@ -121,7 +122,7 @@ class DaemonTests(unittest.IsolatedAsyncioTestCase):
         self.fail('botdoned did not become healthy')
     async def connection(self, token=None):
         context = ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(base64.b64decode(self.config['certificate'])))
-        port = int(self.endpoint['url'].split(':')[2].split('/')[0])
+        port = urlsplit(self.endpoint['url']).port
         reader, writer = await asyncio.open_connection('127.0.0.1', port, ssl=context, server_hostname='localhost')
         key = base64.b64encode(os.urandom(16)).decode()
         token = self.config['token'] if token is None else token

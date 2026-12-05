@@ -14,7 +14,7 @@ BotDone 是支持 Codex 和 DeepSeek Harness（DSH ACP）的项目与 Agent 团�
               +-- HTTP API / WebSocket
                        +-- BotDone Server + SQLite
                                 +-- SSH 安装与管理
-                                +-- WSS（直连或 SSH 隧道）
+                                +-- WSS（直接连接远端机器）
                                          +-- botdoned
                                                +-- Codex app-server
                                                +-- DSH ACP
@@ -160,8 +160,10 @@ launchctl bootout "gui/$(id -u)/dev.botdone.server"
 
 当前 Server 不提供用户认证，仍只监听回环地址并校验 Host、写入 Origin 和 WebSocket Origin。远端 botdoned 的 WSS 身份校验及 SSH 认证保持原有协议。安装器仅在升级旧版服务时读取旧启动日志以核实活动状态，新 Server 不生成登录 token。
 
-成员表单不展示 Codex/DSH 路径、DSH profile 或执行节点 WSS 地址。Server 通过 SSH 登录环境查找命令，找不到时检查常见安装位置（含 ~/.local/bin、nvm）；旧成员保存的绝对路径仍优先兼容。未找到 Agent 会报告安装/PATH 错误，不会在本机代执行。新成员的 botdoned 地址、端口和证书由部署流程获取，并自动建立 SSH 隧道，无需手填。
+成员表单不展示 Codex/DSH 路径、DSH profile 或执行节点 WSS 地址。Server 通过 SSH 登录环境查找命令，找不到时检查常见安装位置（含 ~/.local/bin、nvm）；旧成员保存的绝对路径仍优先兼容。未找到 Agent 会报告安装/PATH 错误，不会在本机代执行。新成员的 botdoned 地址、端口和证书由部署流程获取，并使用实际远端主机地址建立 WSS 直连，无需手填。
 
 成员聊天支持全高工作台、Markdown/表格/代码高亮与复制、工具步骤折叠、审批卡片，以及切换成员时保留草稿和阅读位置。交互规则与实现方案见 [成员聊天工作台设计](docs/chat-workspace-design.md)。
 
 成员页提供常驻历史会话列表，支持多个会话、独立消息与草稿、重启保留和点击查看；继续发送时自动恢复对应远端上下文。方案与兼容性见 [成员多会话](docs/member-session-history.md)。
+
+Server 默认直接通过远端 SSH 配置中的 HostName 和发现的端口连接 botdoned（WSS），不建立 SSH 隧道。SSH 仅用于命令发现、安装、升级和管理。botdoned 默认监听所有 IPv4 接口的自动分配端口；可在远端 ~/.botdone/config.json 的 listen 配置固定端口，修改后重启服务。旧版回环监听配置启动时按相同端口兼容为通配监听。服务器地址及端口必须能从 Server 所在机器直接访问，连接失败不会回退到代理。证书仍通过 SSH 获取并固定校验，远端凭据校验不变。详见 [直连传输方案](docs/direct-botdoned-transport.md)。
