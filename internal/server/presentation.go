@@ -7,7 +7,7 @@ func decorate(s *State) {
 	}
 	for key, r := range s.Runtimes {
 		m := s.Members[key]
-		r.Actions = []string{"draft", "service-status", "service-logs", "service-restart"}
+		r.Actions = []string{"open-session", "sessions", "draft", "service-status", "service-logs", "service-restart"}
 		if !r.Desired && !r.Connected && !r.Busy {
 			r.Actions = append(r.Actions, "connect")
 		}
@@ -24,7 +24,7 @@ func decorate(s *State) {
 			}
 		}
 		if s.gate(m) == nil && !r.Busy && !r.Running && !r.Uncertain {
-			r.Actions = append(r.Actions, "send", "new-session", "resume-session", "sessions")
+			r.Actions = append(r.Actions, "send", "new-session", "resume-session")
 		}
 		if !r.Connected && !r.Desired && !busy(r) && m.Identity.ProjectID == "" {
 			r.Actions = append(r.Actions, "edit")

@@ -50,6 +50,7 @@
   flex-shrink: 0;
 }
 .chat-workspace {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -130,38 +131,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.chat-session-picker {
-  position: absolute;
-  top: 69px;
-  right: 25px;
-  z-index: 4;
-  background: white;
-  border: 1px solid #e5e5e5;
-  border-radius: 10px;
-  box-shadow: 0 12px 35px #0000001c;
-  width: 360px;
-  max-width: calc(100% - 36px);
-  max-height: 55vh;
-  overflow: auto;
-  padding: 15px;
-}
-.chat-session-picker > button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  border: 0;
-  width: 100%;
-  margin-top: 8px;
-  text-align: left;
-}
-.chat-session-picker small {
-  color: #737373;
-  font-size: 9px;
-  overflow-wrap: anywhere;
-}
-.chat-session-picker .current {
-  background: #f5f5f5;
 }
 .chat-error {
   font-size: 12px;
@@ -758,5 +727,127 @@
   }
   .message-actions {
     transition: none;
+  }
+}
+.member-conversation {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.member-sessions {
+  width: 240px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #fafafa;
+  border-right: 1px solid #e5e5e5;
+  padding: 20px 12px 12px;
+}
+.session-list-heading {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 8px 16px;
+  font-size: 12px;
+}
+.session-list-heading span {
+  color: #737373;
+}
+.new-conversation {
+  margin-bottom: 14px;
+  font-size: 12px;
+}
+.member-session-items {
+  overflow-y: auto;
+  min-height: 0;
+}
+.member-session-items > button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  margin-bottom: 6px;
+  padding: 12px;
+  gap: 7px;
+}
+.member-session-items > button:hover {
+  background: #f0f0f0;
+}
+.member-session-items > button.selected {
+  background: #ededed;
+  border-color: #e5e5e5;
+}
+.member-session-items strong,
+.member-session-items span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.member-session-items span,
+.member-session-items small,
+.session-list-empty {
+  color: #737373;
+  font-size: 11px;
+}
+.session-list-empty {
+  padding: 12px;
+}
+.viewing-history {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 24px;
+  background: #f5f5f5;
+  font-size: 11px;
+}
+.viewing-history button {
+  padding: 5px 8px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+@media (max-width: 1050px) {
+  .member-sessions {
+    width: 190px;
+  }
+}
+@media (max-width: 700px) {
+  .member-conversation {
+    flex-direction: column;
+  }
+  .member-sessions {
+    width: 100%;
+    max-height: 180px;
+    padding: 10px;
+    border-right: 0;
+    border-bottom: 1px solid #e5e5e5;
+  }
+  .session-list-heading {
+    padding-bottom: 8px;
+  }
+  .new-conversation {
+    margin-bottom: 8px;
+    padding: 6px;
+  }
+  .member-session-items {
+    display: flex;
+    overflow-x: auto;
+  }
+  .member-session-items > button {
+    min-width: 155px;
+    max-width: 180px;
+    margin: 0 5px 0 0;
+    padding: 8px;
+  }
+  .member-session-items span {
+    display: none;
+  }
+  .viewing-history {
+    padding: 8px 12px;
   }
 }

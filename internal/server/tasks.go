@@ -9,6 +9,8 @@ import (
 
 func (a *App) submit(v Action) error {
 	key := v.ID
+	target := ""
+	messageID := id()
 	text := strings.TrimSpace(v.Text)
 	e := a.mutate(func(s *State) error {
 		if v.Type == "dispatch" {
@@ -47,13 +49,25 @@ func (a *App) submit(v Action) error {
 			return e
 		}
 		r := s.Runtimes[key]
+		target = viewedSession(r)
+		if v.Type == "dispatch" {
+			target = r.SessionID
+		} else if v.SessionID != "" {
+			target = v.SessionID
+		}
+		if target != "" && sessionIndex(&r, target) < 0 {
+			return fmt.Errorf("会话不属于该成员")
+		}
 		r.Busy = true
 		r.Submitted = true
 		r.Desired = true
 		r.Error = ""
 		r.Status = "提交中"
-		r.Draft = ""
-		r.Messages = append(r.Messages, Message{id(), "user", text, "text", r.SessionID, now()})
+		if e := saveSessionDraft(&r, target, ""); e != nil {
+			return e
+		}
+		r.Messages = append(r.Messages, Message{messageID, "user", text, "text", target, now()})
+		normalizeSessions(&r)
 		s.Runtimes[key] = r
 		return nil
 	})
@@ -61,17 +75,57 @@ func (a *App) submit(v Action) error {
 		return e
 	}
 	a.launch(func() {
+		started := false
 		p, e := a.ensureRemote(key)
 		if e == nil {
+			s := a.Snapshot()
+			m, r := s.Members[key], s.Runtimes[key]
+			if r.Running || r.Uncertain {
+				e = fmt.Errorf("远端仍有活动任务或结果待确认")
+			} else if target == "" {
+				_, e = a.createSession(p, m)
+				target = a.Snapshot().Runtimes[key].SessionID
+			} else if target != r.SessionID {
+				_, e = a.resumeSession(p, m, target)
+			}
+		}
+		if e == nil {
+			e = a.updateRuntime(key, func(r *Runtime) {
+				for i := range r.Messages {
+					if r.Messages[i].ID == messageID {
+						r.Messages[i].SessionID = target
+					}
+				}
+			})
+		}
+		if e == nil {
+			started = true
 			e = a.sendPrompt(p, text)
 		}
 		if e != nil {
 			a.updateRuntime(key, func(r *Runtime) {
 				r.Busy = false
 				r.Submitted = false
-				r.Uncertain = true
+				r.Uncertain = r.Uncertain || started
 				r.Error = e.Error()
-				r.Status = "结果待确认"
+				r.Status = "需要处理"
+				if started {
+					r.Status = "结果待确认"
+				} else {
+					for i, m := range r.Messages {
+						if m.ID == messageID {
+							r.Messages = append(r.Messages[:i], r.Messages[i+1:]...)
+							break
+						}
+					}
+					if i := sessionIndex(r, target); i >= 0 {
+						if r.Sessions[i].Draft == "" {
+							_ = saveSessionDraft(r, target, text)
+						}
+					} else if target == "" && r.Draft == "" {
+						r.Draft = text
+					}
+				}
 			})
 			a.reconnect(key)
 		}
@@ -84,10 +138,7 @@ func (a *App) sendPrompt(p *remote, text string) error {
 	m := s.Members[key]
 	r := s.Runtimes[key]
 	if r.SessionID == "" {
-		if _, e := a.createSession(p, m); e != nil {
-			return e
-		}
-		r = a.Snapshot().Runtimes[key]
+		return fmt.Errorf("请先创建会话")
 	}
 	instruction := m.Identity.Instructions
 	if instruction == "" {
@@ -125,6 +176,9 @@ func (a *App) sendPrompt(p *remote, text string) error {
 	})
 }
 func (a *App) createSession(p *remote, m Member) (Object, error) {
+	if e := a.closeDSHSession(p, m); e != nil {
+		return nil, e
+	}
 	method := "thread/start"
 	params := Object{"cwd": m.Directory, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
 	if m.Backend == "dsh" {
@@ -179,6 +233,9 @@ func (a *App) sessionAction(v Action) (any, error) {
 		if e := s.gate(m); e != nil {
 			return e
 		}
+		if r.ViewedSessionID == "" {
+			r.ViewedSessionID = r.SessionID
+		}
 		r.Busy = true
 		r.Desired = true
 		s.Runtimes[v.ID] = r
@@ -193,30 +250,58 @@ func (a *App) sessionAction(v Action) (any, error) {
 		return nil, e
 	}
 	m := a.Snapshot().Members[v.ID]
-	if v.Type == "sessions" {
-		method := "thread/list"
-		if m.Backend == "dsh" {
-			method = "session/list"
-		}
-		return p.backend(Object{"id": id(), "method": method, "params": Object{"cwd": m.Directory}}, false)
-	}
 	if v.Type == "new-session" {
-		return a.createSession(p, m)
+		result, err := a.createSession(p, m)
+		if err == nil {
+			err = a.updateRuntime(v.ID, func(r *Runtime) { _ = selectSession(r, r.SessionID) })
+		}
+		return result, err
 	}
 	if v.SessionID == "" {
 		return nil, fmt.Errorf("请选择会话")
 	}
-	method := "thread/resume"
-	params := Object{"threadId": v.SessionID, "cwd": m.Directory, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
-	if m.Backend == "dsh" {
-		method = "session/resume"
-		params = Object{"sessionId": v.SessionID, "cwd": m.Directory, "mcpServers": []any{}}
-	}
-	result, e := p.backend(Object{"id": id(), "method": method, "params": params}, false)
+	result, e := a.resumeSession(p, m, v.SessionID)
 	if e == nil {
-		e = a.updateRuntime(v.ID, func(r *Runtime) { r.SessionID = v.SessionID; r.Uncertain = false })
+		e = a.updateRuntime(v.ID, func(r *Runtime) { _ = selectSession(r, v.SessionID) })
 	}
 	return result, e
+}
+func (a *App) resumeSession(p *remote, m Member, session string) (Object, error) {
+	if m.Backend == "dsh" {
+		if _, ok := obj(obj(p.initial["agentCapabilities"])["sessionCapabilities"])["resume"]; !ok {
+			return nil, fmt.Errorf("该 DSH 不支持恢复会话")
+		}
+	}
+	if e := a.closeDSHSession(p, m); e != nil {
+		return nil, e
+	}
+	method := "thread/resume"
+	params := Object{"threadId": session, "cwd": m.Directory, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
+	if m.Backend == "dsh" {
+		method = "session/resume"
+		params = Object{"sessionId": session, "cwd": m.Directory, "mcpServers": []any{}}
+	}
+	result, e := p.backend(Object{"id": id(), "method": method, "params": params}, false)
+	if e == nil && m.Backend == "codex" && str(obj(result["thread"])["id"]) != session {
+		return nil, fmt.Errorf("远端恢复的会话与请求不一致")
+	}
+	if e == nil {
+		e = a.updateRuntime(m.ID, func(r *Runtime) { r.SessionID = session; r.TurnID = ""; r.Uncertain = false })
+	}
+	return result, e
+}
+func (a *App) closeDSHSession(p *remote, m Member) error {
+	current := a.Snapshot().Runtimes[m.ID].SessionID
+	if m.Backend != "dsh" || current == "" {
+		return nil
+	}
+	if _, ok := obj(obj(p.initial["agentCapabilities"])["sessionCapabilities"])["close"]; !ok {
+		return fmt.Errorf("该 DSH 不支持关闭当前会话，请停止远端实例后重试")
+	}
+	if _, e := p.backend(Object{"id": id(), "method": "session/close", "params": Object{"sessionId": current}}, false); e != nil {
+		return e
+	}
+	return a.updateRuntime(m.ID, func(r *Runtime) { r.SessionID = ""; r.TurnID = "" })
 }
 func (a *App) permission(v Action) error {
 	a.mu.Lock()

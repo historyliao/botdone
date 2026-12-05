@@ -71,7 +71,16 @@ export interface Permission {
     [key: string]: unknown;
   };
 }
+export interface Session {
+  id: string;
+  title: string;
+  preview?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface Runtime {
+  sessions?: Session[];
+  viewedSessionID?: string;
   chat?: ChatEntry[];
   actions?: string[];
   id: string;

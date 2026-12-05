@@ -101,24 +101,26 @@ type Message struct {
 	At        string `json:"at"`
 }
 type Runtime struct {
-	Chat        []ChatEntry       `json:"chat,omitempty"`
-	Actions     []string          `json:"actions,omitempty"`
-	ID          string            `json:"id"`
-	Connected   bool              `json:"connected"`
-	Desired     bool              `json:"desired"`
-	Busy        bool              `json:"busy"`
-	Running     bool              `json:"running"`
-	Uncertain   bool              `json:"uncertain"`
-	Status      string            `json:"status"`
-	Error       string            `json:"error"`
-	RunID       string            `json:"runID"`
-	Sequence    int64             `json:"sequence"`
-	SessionID   string            `json:"sessionID"`
-	TurnID      string            `json:"turnID"`
-	Permissions map[string]Object `json:"permissions"`
-	Messages    []Message         `json:"messages"`
-	Draft       string            `json:"draft"`
-	Submitted   bool              `json:"submitted"`
+	Sessions        []Session         `json:"sessions,omitempty"`
+	ViewedSessionID string            `json:"viewedSessionID,omitempty"`
+	Chat            []ChatEntry       `json:"chat,omitempty"`
+	Actions         []string          `json:"actions,omitempty"`
+	ID              string            `json:"id"`
+	Connected       bool              `json:"connected"`
+	Desired         bool              `json:"desired"`
+	Busy            bool              `json:"busy"`
+	Running         bool              `json:"running"`
+	Uncertain       bool              `json:"uncertain"`
+	Status          string            `json:"status"`
+	Error           string            `json:"error"`
+	RunID           string            `json:"runID"`
+	Sequence        int64             `json:"sequence"`
+	SessionID       string            `json:"sessionID"`
+	TurnID          string            `json:"turnID"`
+	Permissions     map[string]Object `json:"permissions"`
+	Messages        []Message         `json:"messages"`
+	Draft           string            `json:"draft"`
+	Submitted       bool              `json:"submitted"`
 }
 type State struct {
 	Members  map[string]Member  `json:"members"`

@@ -40,6 +40,28 @@ func Open(c Config) (*App, error) {
 		}
 	}
 	for k, r := range s.Runtimes {
+		if len(r.Sessions) == 0 {
+			if r.SessionID == "" {
+				m := s.Members[k]
+				r.SessionID = m.LastThreadID
+				if m.Backend == "dsh" {
+					r.SessionID = m.LastDshSessionID
+				}
+			}
+			next := r.SessionID
+			for i := len(r.Messages) - 1; i >= 0; i-- {
+				if r.Messages[i].SessionID == "" {
+					r.Messages[i].SessionID = next
+				} else {
+					next = r.Messages[i].SessionID
+				}
+			}
+		}
+		normalizeSessions(&r)
+		if e := saveSessionDraft(&r, viewedSession(r), r.Draft); e != nil {
+			st.close()
+			return nil, e
+		}
 		r.Uncertain = r.Uncertain || r.Busy || r.Running || r.Submitted
 		r.Submitted = false
 		r.Connected = false
@@ -170,7 +192,15 @@ func (a *App) Action(v Action) (any, error) {
 		return nil, a.stopRemote(v.ID)
 	case "permission":
 		return nil, a.permission(v)
-	case "new-session", "resume-session", "sessions":
+	case "open-session":
+		return nil, a.openSession(v)
+	case "sessions":
+		s := a.Snapshot()
+		if _, ok := s.Members[v.ID]; !ok {
+			return nil, fmt.Errorf("成员不存在")
+		}
+		return Object{"sessions": s.Runtimes[v.ID].Sessions}, nil
+	case "new-session", "resume-session":
 		return a.sessionAction(v)
 	case "service-status", "service-logs", "service-restart":
 		return a.manage(v)
@@ -434,7 +464,13 @@ func (a *App) Action(v Action) (any, error) {
 			if !ok {
 				return fmt.Errorf("成员不存在")
 			}
-			r.Draft = v.Text
+			key := v.SessionID
+			if key == "" {
+				key = viewedSession(r)
+			}
+			if e := saveSessionDraft(&r, key, v.Text); e != nil {
+				return e
+			}
 			s.Runtimes[v.ID] = r
 		default:
 			return fmt.Errorf("未知业务操作")
@@ -464,6 +500,7 @@ func (a *App) updateRuntime(key string, fn func(*Runtime)) error {
 			return fmt.Errorf("成员不存在")
 		}
 		fn(&r)
+		normalizeSessions(&r)
 		s.Runtimes[key] = r
 		a.refreshWork(s, key)
 		return nil

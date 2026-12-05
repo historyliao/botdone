@@ -145,7 +145,7 @@ func toolView(m Message) ToolView {
 func chatEntries(r Runtime) []ChatEntry {
 	entries := []ChatEntry{}
 	for _, message := range r.Messages {
-		if message.SessionID != "" && message.SessionID != r.SessionID {
+		if message.SessionID != viewedSession(r) {
 			continue
 		}
 		if message.Kind != "tool" {
@@ -167,10 +167,10 @@ func chatEntries(r Runtime) []ChatEntry {
 			continue
 		}
 		group.Summary = fmt.Sprintf("%d 个执行步骤", len(group.Tools))
-		group.Active = (r.Running || r.Busy) && i == len(entries)-1
+		group.Active = viewedSession(r) == r.SessionID && (r.Running || r.Busy) && i == len(entries)-1
 		for _, tool := range group.Tools {
 			if tool.Status == "running" || tool.Status == "pending" {
-				group.Active = group.Active || r.Running || r.Busy
+				group.Active = group.Active || viewedSession(r) == r.SessionID && (r.Running || r.Busy)
 			}
 		}
 		if group.Failed {

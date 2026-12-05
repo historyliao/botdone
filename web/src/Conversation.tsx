@@ -4,7 +4,6 @@ import {
   ArrowDown,
   MessageSquare,
   MoreHorizontal,
-  Plus,
   ChevronDown,
   Square,
   LoaderCircle,
@@ -12,7 +11,6 @@ import {
   Check,
   AlertCircle,
   X,
-  History,
 } from "lucide-react";
 import type { Member, Runtime, ChatEntry, ToolView } from "./types";
 import { Markdown, CopyButton } from "./Markdown";
@@ -20,14 +18,20 @@ import "./conversation.css";
 
 type Command = Record<string, unknown>;
 type Perform = (command: Command) => Promise<{ result: unknown } | undefined>;
-type Session = { id: string; title?: string; name?: string; preview?: string };
+
 const positions = new Map<string, { top: number; following: boolean }>();
 const draftQueues = new Map<string, Promise<unknown>>();
 const localDrafts = new Map<string, string>();
-function persistDraft(key: string, text: string, perform: Perform) {
+function persistDraft(
+  key: string,
+  memberID: string,
+  sessionID: string,
+  text: string,
+  perform: Perform,
+) {
   const next = (draftQueues.get(key) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => perform({ type: "draft", id: key, text }));
+    .then(() => perform({ type: "draft", id: memberID, sessionID, text }));
   draftQueues.set(key, next);
   void next
     .finally(() => {
@@ -116,27 +120,99 @@ function Tool({ tool }: { tool: ToolView }) {
     </details>
   );
 }
-export function Conversation({
-  member,
-  runtime: r,
-  perform,
-  onEdit,
-  onDelete,
-}: {
+type ConversationProps = {
   member: Member;
   runtime: Runtime;
   perform: Perform;
   onEdit?: () => void;
   onDelete?: () => void;
-}) {
+};
+export function Conversation(props: ConversationProps) {
+  const { member, runtime: r, perform } = props;
+  const [creating, setCreating] = useState(false);
+  const selected = r.viewedSessionID || r.sessionID;
+  return (
+    <div className="member-conversation">
+      <section
+        className="member-sessions"
+        aria-label={`${member.name} 的历史会话`}
+      >
+        <div className="session-list-heading">
+          <strong>历史会话</strong>
+          <span>{r.sessions?.length ?? 0}</span>
+        </div>
+        <button
+          className="primary new-conversation"
+          disabled={creating || !r.actions?.includes("new-session")}
+          onClick={async () => {
+            setCreating(true);
+            try {
+              await perform({ type: "new-session", id: member.id });
+            } finally {
+              setCreating(false);
+            }
+          }}
+        >
+          {creating ? "创建中…" : "+ 新建会话"}
+        </button>
+        <div className="member-session-items">
+          {r.sessions?.map((s) => (
+            <button
+              key={s.id}
+              className={selected === s.id ? "selected" : ""}
+              aria-current={selected === s.id ? "page" : undefined}
+              title={s.id}
+              onClick={() =>
+                void perform({
+                  type: "open-session",
+                  id: member.id,
+                  sessionID: s.id,
+                })
+              }
+            >
+              <strong>{s.title || `新会话 · ${s.id.slice(0, 8)}`}</strong>
+              <span>{s.preview || "暂无消息"}</span>
+              <small>
+                {s.id === r.sessionID && (r.running || r.busy)
+                  ? "执行中 · "
+                  : ""}
+                {s.updatedAt
+                  ? new Date(s.updatedAt).toLocaleString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : s.id.slice(0, 8)}
+              </small>
+            </button>
+          ))}
+          {!r.sessions?.length && (
+            <p className="session-list-empty">
+              还没有会话，发送消息或新建会话开始。
+            </p>
+          )}
+        </div>
+      </section>
+      <ConversationContent key={`${member.id}:${selected}`} {...props} />
+    </div>
+  );
+}
+function ConversationContent({
+  member,
+  runtime: r,
+  perform,
+  onEdit,
+  onDelete,
+}: ConversationProps) {
+  const sessionID = r.viewedSessionID || r.sessionID;
+  const draftKey = member.id + ":" + sessionID;
+  const viewingActive = sessionID === r.sessionID;
   const [answers, setAnswers] = useState<
       Record<string, Record<string, string>>
     >({}),
-    [text, setText] = useState(localDrafts.get(member.id) ?? r.draft),
+    [text, setText] = useState(localDrafts.get(draftKey) ?? r.draft),
     [pending, setPending] = useState(false),
-    [sessions, setSessions] = useState<Session[]>([]),
-    [showSessions, setShowSessions] = useState(false),
-    [loadingSessions, setLoadingSessions] = useState(false),
     [confirm, setConfirm] = useState(""),
     [atBottom, setAtBottom] = useState(true),
     [permissionPending, setPermissionPending] = useState<string | null>(null);
@@ -157,9 +233,9 @@ export function Conversation({
   const entries =
     r.chat ??
     r.messages
-      .filter((m) => m.sessionID === r.sessionID || !m.sessionID)
+      .filter((m) => m.sessionID === sessionID)
       .map((m) => ({ id: m.id, kind: "message", message: m }) as ChatEntry);
-  const positionKey = member.id + ":" + r.sessionID;
+  const positionKey = draftKey;
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
@@ -193,21 +269,27 @@ export function Conversation({
       clearTimeout(timer.current);
       if (currentText.current !== savedText.current) {
         const value = currentText.current;
-        void persistDraft(member.id, value, performRef.current);
+        void persistDraft(
+          draftKey,
+          member.id,
+          sessionID,
+          value,
+          performRef.current,
+        );
       }
     };
   }, [member.id]);
   useEffect(() => {
     if (
-      !draftQueues.has(member.id) &&
+      !draftQueues.has(draftKey) &&
       r.draft !== savedText.current &&
       currentText.current === savedText.current
     ) {
       savedText.current = r.draft;
-      localDrafts.set(member.id, r.draft);
+      localDrafts.set(draftKey, r.draft);
       setText(r.draft);
     }
-  }, [r.draft]);
+  }, [r.draft, pending]);
   useLayoutEffect(() => {
     const input = editor.current;
     if (input) {
@@ -216,21 +298,33 @@ export function Conversation({
     }
   }, [text]);
   function changeText(value: string) {
-    localDrafts.set(member.id, value);
+    localDrafts.set(draftKey, value);
     generation.current++;
     setText(value);
     currentText.current = value;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       savedText.current = value;
-      void persistDraft(member.id, value, performRef.current);
+      void persistDraft(
+        draftKey,
+        member.id,
+        sessionID,
+        value,
+        performRef.current,
+      );
     }, 600);
   }
   async function flush() {
     clearTimeout(timer.current);
     const value = currentText.current;
     savedText.current = value;
-    return await persistDraft(member.id, value, performRef.current);
+    return await persistDraft(
+      draftKey,
+      member.id,
+      sessionID,
+      value,
+      performRef.current,
+    );
   }
   function toBottom() {
     following.current = true;
@@ -248,17 +342,20 @@ export function Conversation({
       const response = await performRef.current({
         type: "send",
         id: member.id,
+        sessionID,
         text: value,
       });
       if (response) {
         if (version === generation.current) {
           currentText.current = "";
           savedText.current = "";
-          localDrafts.set(member.id, "");
+          localDrafts.set(draftKey, "");
           if (mounted.current) setText("");
         } else {
           await persistDraft(
+            draftKey,
             member.id,
+            sessionID,
             currentText.current,
             performRef.current,
           );
@@ -269,45 +366,7 @@ export function Conversation({
       if (mounted.current) setPending(false);
     }
   }
-  async function sessionAction(type: string, sessionID?: string) {
-    if (pending) return;
-    setPending(true);
-    try {
-      if (!(await flush())) return;
-      const result = await performRef.current({
-        type,
-        id: member.id,
-        sessionID,
-      });
-      if (result) {
-        setShowSessions(false);
-        toBottom();
-      }
-    } finally {
-      if (mounted.current) setPending(false);
-    }
-  }
-  async function listSessions() {
-    setShowSessions(!showSessions);
-    if (showSessions) return;
-    setLoadingSessions(true);
-    try {
-      const response = await performRef.current({
-        type: "sessions",
-        id: member.id,
-      });
-      if (response) {
-        const data = response.result as {
-          sessions?: Session[];
-          data?: Session[];
-        };
-        setSessions(data.sessions ?? data.data ?? []);
-      }
-    } finally {
-      if (mounted.current) setLoadingSessions(false);
-    }
-  }
-  const approvals = Object.entries(r.permissions);
+  const approvals = viewingActive ? Object.entries(r.permissions) : [];
   return (
     <div className="conversation chat-workspace">
       <div className="chat-header">
@@ -325,23 +384,6 @@ export function Conversation({
           </div>
         </div>
         <div className="chat-header-actions">
-          <button
-            className={showSessions ? "selected" : ""}
-            disabled={!allowed("sessions") || pending}
-            onClick={() => void listSessions()}
-          >
-            <History size={15} />
-            会话
-            <ChevronDown size={13} />
-          </button>
-          <button
-            disabled={!allowed("new-session") || pending}
-            onClick={() => void sessionAction("new-session")}
-            title="新建会话"
-          >
-            <Plus size={16} />
-            <span>新建</span>
-          </button>
           <details className="more-menu">
             <summary aria-label="更多会话操作">
               <MoreHorizontal size={19} />
@@ -388,44 +430,35 @@ export function Conversation({
           </details>
         </div>
       </div>
-      {showSessions && (
-        <div className="chat-session-picker">
-          <div className="row">
-            <strong>历史会话</strong>
-            <button
-              className="icon-button"
-              onClick={() => setShowSessions(false)}
-              aria-label="关闭会话列表"
-            >
-              <X size={15} />
-            </button>
-          </div>
-          {loadingSessions ? (
-            <p>加载中…</p>
-          ) : sessions.length ? (
-            sessions.map((s) => (
-              <button
-                key={s.id}
-                className={s.id === r.sessionID ? "current" : ""}
-                onClick={() => void sessionAction("resume-session", s.id)}
-                disabled={pending}
-              >
-                <span>{s.title || s.name || s.preview || "未命名会话"}</span>
-                <small>{s.id}</small>
-              </button>
-            ))
-          ) : (
-            <p className="muted">没有可列出的历史会话</p>
-          )}
-        </div>
-      )}
       <div className="chat-context-strip">
         <span>
           {member.identity.projectID ? "项目会话" : "个人会话"}
-          {r.sessionID ? " · " + r.sessionID.slice(0, 10) : " · 尚未开始"}
+          {sessionID ? " · " + sessionID.slice(0, 10) : " · 尚未开始"}
         </span>
         <span title={member.directory}>{member.directory}</span>
       </div>
+      {!viewingActive && (
+        <div className="viewing-history">
+          <span>
+            {r.running || r.busy
+              ? "其他会话正在执行，浏览历史不会打断任务。"
+              : "正在查看历史，发送消息时将恢复此会话。"}
+          </span>
+          {r.sessionID && (
+            <button
+              onClick={() =>
+                void perform({
+                  type: "open-session",
+                  id: member.id,
+                  sessionID: r.sessionID,
+                })
+              }
+            >
+              返回{r.running || r.busy ? "执行" : "最近使用的"}会话
+            </button>
+          )}
+        </div>
+      )}
       {r.error && (
         <details className="chat-error">
           <summary>
@@ -435,7 +468,7 @@ export function Conversation({
           <pre>{r.error}</pre>
         </details>
       )}
-      {r.uncertain && (
+      {viewingActive && r.uncertain && (
         <div className="confirm-outcome">
           <span>上次任务结果待确认，请核实后记录证据。</span>
           <input
@@ -518,7 +551,7 @@ export function Conversation({
                 )
               ),
             )}
-            {(r.running || r.busy) && (
+            {viewingActive && (r.running || r.busy) && (
               <div className="chat-running" role="status">
                 <LoaderCircle className="spin" size={15} />
                 {approvals.length ? "等待你的确认" : r.status}
@@ -642,7 +675,7 @@ export function Conversation({
                 </span>
               </span>
               <div className="composer-controls">
-                {(r.running || r.busy) && (
+                {viewingActive && (r.running || r.busy) && (
                   <button
                     className="stop-task"
                     disabled={!allowed("cancel")}

@@ -71,7 +71,16 @@ func (a *App) remoteEvent(key string, event Object) error {
 			message := obj(params["message"])
 			method := str(message["method"])
 			body := obj(message["params"])
-			if message["id"] != nil && method != "" {
+			timeline := *r
+			session := str(body["threadId"])
+			if session == "" {
+				session = str(body["sessionId"])
+			}
+			if session != "" {
+				timeline.SessionID = session
+			}
+			activeEvent := timeline.SessionID == r.SessionID
+			if message["id"] != nil && method != "" && activeEvent {
 				r.Permissions[str(message["id"])] = message
 				r.Status = "等待审批"
 			}
@@ -79,44 +88,48 @@ func (a *App) remoteEvent(key string, event Object) error {
 			case "bots/permission_resolved":
 				delete(r.Permissions, str(body["contextId"]))
 			case "bots/task_result", "turn/completed":
-				r.Running = false
-				r.Uncertain = false
-				r.Error = ""
-				r.Permissions = map[string]Object{}
-				r.Status = "待命"
+				if activeEvent {
+					r.Running = false
+					r.Uncertain = false
+					r.Error = ""
+					r.Permissions = map[string]Object{}
+					r.Status = "待命"
+				}
 				if items, ok := obj(body["turn"])["items"].([]any); ok {
 					for _, value := range items {
 						item := obj(value)
 						if item["type"] == "agentMessage" {
-							appendMessage(r, str(item["id"]), "assistant", str(item["text"]), "text", false)
+							appendMessage(&timeline, str(item["id"]), "assistant", str(item["text"]), "text", false)
 						}
 					}
 				}
-				if er := obj(obj(body["turn"])["error"]); len(er) > 0 {
+				if er := obj(obj(body["turn"])["error"]); activeEvent && len(er) > 0 {
 					r.Uncertain = true
 					r.Error = str(er["message"])
 				}
 			case "turn/started":
-				r.Running = true
-				r.TurnID = str(obj(body["turn"])["id"])
-				r.Status = "执行中"
+				if activeEvent {
+					r.Running = true
+					r.TurnID = str(obj(body["turn"])["id"])
+					r.Status = "执行中"
+				}
 			case "item/agentMessage/delta":
-				appendMessage(r, str(body["itemId"]), "assistant", str(body["delta"]), "text", true)
+				appendMessage(&timeline, str(body["itemId"]), "assistant", str(body["delta"]), "text", true)
 			case "item/commandExecution/outputDelta":
-				recordTool(r, str(body["itemId"]), Object{"type": "commandExecution"}, str(body["delta"]))
+				recordTool(&timeline, str(body["itemId"]), Object{"type": "commandExecution"}, str(body["delta"]))
 			case "item/started", "item/completed":
 				item := obj(body["item"])
 				kind := str(item["type"])
 				switch kind {
 				case "agentMessage":
-					appendMessage(r, str(item["id"]), "assistant", str(item["text"]), "text", false)
+					appendMessage(&timeline, str(item["id"]), "assistant", str(item["text"]), "text", false)
 				case "userMessage":
 				case "reasoning":
 				default:
 					if method == "item/completed" && item["status"] == nil {
 						item["status"] = "completed"
 					}
-					recordTool(r, str(item["id"]), item, "")
+					recordTool(&timeline, str(item["id"]), item, "")
 				}
 			case "session/update":
 				u := obj(body["update"])
@@ -124,14 +137,17 @@ func (a *App) remoteEvent(key string, event Object) error {
 				content := obj(u["content"])
 				switch kind {
 				case "agent_message_chunk":
-					appendMessage(r, str(u["messageId"]), "assistant", str(content["text"]), "text", true)
+					appendMessage(&timeline, str(u["messageId"]), "assistant", str(content["text"]), "text", true)
 				case "tool_call", "tool_call_update":
-					recordTool(r, str(u["toolCallId"]), u, "")
+					recordTool(&timeline, str(u["toolCallId"]), u, "")
 				}
 			case "error":
-				r.Error = fmt.Sprint(body)
-				r.Uncertain = true
+				if activeEvent {
+					r.Error = fmt.Sprint(body)
+					r.Uncertain = true
+				}
 			}
+			r.Messages = timeline.Messages
 			r.Sequence = sequence
 		}
 		if r.Error != "" {
