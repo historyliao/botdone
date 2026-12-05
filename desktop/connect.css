@@ -1,7 +1,7 @@
 body {
   margin: 0;
-  background: #f8faf8;
-  color: #283c30;
+  background: #fafafa;
+  color: #262626;
   font:
     14px -apple-system,
     BlinkMacSystemFont,
@@ -13,7 +13,7 @@ main {
 .brand {
   font-size: 26px;
   font-weight: 700;
-  color: #28593f;
+  color: #171717;
 }
 h1 {
   font-size: 23px;
@@ -21,7 +21,7 @@ h1 {
 }
 p,
 small {
-  color: #7e8d81;
+  color: #737373;
   line-height: 1.7;
 }
 label {
@@ -32,14 +32,14 @@ label {
 }
 input {
   padding: 11px;
-  border: 1px solid #d9e3d9;
+  border: 1px solid #e5e5e5;
   border-radius: 7px;
   font: inherit;
 }
 button {
   border: 0;
   border-radius: 7px;
-  background: #285f42;
+  background: #171717;
   color: white;
   padding: 12px;
   width: 100%;

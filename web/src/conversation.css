@@ -56,7 +56,7 @@
   min-height: 0;
   border: 0;
   border-radius: 0;
-  background: #fcfdfb;
+  background: #ffffff;
   position: relative;
 }
 .chat-header {
@@ -66,7 +66,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 12px 30px;
-  border-bottom: 1px solid #e7ece6;
+  border-bottom: 1px solid #ededed;
   background: #fff;
   flex-shrink: 0;
 }
@@ -83,7 +83,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #8c988b;
+  color: #737373;
   font-size: 11px;
   margin-top: 6px;
 }
@@ -110,11 +110,11 @@
 }
 .menu-context {
   font-size: 10px;
-  color: #8d9889;
+  color: #737373;
   padding: 9px;
   overflow-wrap: anywhere;
   line-height: 1.8;
-  border-bottom: 1px solid #e9eee4;
+  border-bottom: 1px solid #ededed;
 }
 .chat-context-strip {
   padding: 9px 30px;
@@ -122,8 +122,8 @@
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  color: #99a492;
-  border-bottom: 1px solid #edf1e9;
+  color: #737373;
+  border-bottom: 1px solid #ededed;
   flex-shrink: 0;
 }
 .chat-context-strip span:last-child {
@@ -137,9 +137,9 @@
   right: 25px;
   z-index: 4;
   background: white;
-  border: 1px solid #dfe6d9;
+  border: 1px solid #e5e5e5;
   border-radius: 10px;
-  box-shadow: 0 12px 35px #2944241c;
+  box-shadow: 0 12px 35px #0000001c;
   width: 360px;
   max-width: calc(100% - 36px);
   max-height: 55vh;
@@ -156,12 +156,12 @@
   text-align: left;
 }
 .chat-session-picker small {
-  color: #98a38f;
+  color: #737373;
   font-size: 9px;
   overflow-wrap: anywhere;
 }
 .chat-session-picker .current {
-  background: #edf3e9;
+  background: #f5f5f5;
 }
 .chat-error {
   font-size: 12px;
@@ -224,14 +224,14 @@
   max-width: 85%;
   width: auto;
   padding: 12px 18px;
-  background: #edf2e9;
-  border-color: #e6ecdf;
+  background: #ededed;
+  border-color: #ededed;
   align-self: flex-end;
 }
 .chat-workspace .message-label {
   font-size: 10px;
   margin-bottom: 9px;
-  color: #88967c;
+  color: #737373;
 }
 .chat-workspace .message-text {
   font-size: 14px;
@@ -253,10 +253,10 @@
   padding: 3px 6px;
   border: 0;
   background: transparent;
-  color: #8a9881;
+  color: #737373;
 }
 .copy-button:hover {
-  color: #3e6541;
+  color: #525252;
 }
 .chat-workspace .message.user .message-actions {
   position: absolute;
@@ -266,7 +266,7 @@
 .markdown {
   font-size: 14px;
   line-height: 1.85;
-  color: #34402f;
+  color: #262626;
   overflow-wrap: anywhere;
 }
 .markdown > :first-child {
@@ -309,22 +309,22 @@
   margin: 5px 0;
 }
 .markdown a {
-  color: #39774d;
+  color: #525252;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .markdown code:not(pre code) {
   padding: 2px 5px;
-  background: #eff2e9;
+  background: #ededed;
   border-radius: 4px;
   font-size: 0.9em;
-  color: #5d6b4d;
+  color: #525252;
 }
 .markdown blockquote {
   margin: 15px 0;
-  border-left: 3px solid #d2dfc7;
+  border-left: 3px solid #d4d4d4;
   padding: 4px 16px;
-  color: #7b8970;
+  color: #737373;
 }
 .markdown table {
   display: block;
@@ -336,43 +336,43 @@
 }
 .markdown th,
 .markdown td {
-  border: 1px solid #dfe6d7;
+  border: 1px solid #e5e5e5;
   padding: 9px 14px;
   text-align: left;
   min-width: 75px;
 }
 .markdown th {
-  background: #f0f5eb;
+  background: #f5f5f5;
   font-weight: 550;
 }
 .markdown hr {
   border: 0;
-  border-top: 1px solid #e4ebde;
+  border-top: 1px solid #e5e5e5;
   margin: 24px 0;
 }
 .code-block {
-  border: 1px solid #e1e7da;
+  border: 1px solid #e5e5e5;
   border-radius: 9px;
   overflow: hidden;
   margin: 15px 0;
-  background: #f7f9f3;
+  background: #fafafa;
 }
 .code-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #eef3e8;
-  border-bottom: 1px solid #e1e7da;
+  background: #f5f5f5;
+  border-bottom: 1px solid #e5e5e5;
   padding: 6px 12px;
   font-size: 10px;
-  color: #7d8c6c;
+  color: #737373;
 }
 .code-toolbar button {
   border: 0;
   background: none;
   padding: 2px;
   font-size: 10px;
-  color: #6c805b;
+  color: #525252;
 }
 .markdown pre {
   margin: 0;
@@ -390,12 +390,12 @@
 .markdown .hljs {
   background: none;
   padding: 0;
-  color: #414e35;
+  color: #262626;
 }
 .activity-group {
   margin: 0;
   font-size: 12px;
-  color: #869477;
+  color: #737373;
   flex-shrink: 0;
 }
 .activity-toggle {
@@ -413,20 +413,20 @@
 }
 .activity-toggle:hover {
   background: none;
-  color: #42633d;
+  color: #525252;
 }
 .activity-toggle .expanded {
   transform: rotate(180deg);
 }
 .activity-live {
   font-size: 9px;
-  color: #759667;
+  color: #737373;
 }
 .has-failure .activity-toggle {
   color: #a87742;
 }
 .activity-tools {
-  border-left: 1px solid #dfe6d6;
+  border-left: 1px solid #e5e5e5;
   margin: 8px 0 0 7px;
   padding: 0 0 0 18px;
 }
@@ -438,7 +438,7 @@
   gap: 8px;
   align-items: center;
   list-style: none;
-  color: #7f8f6c;
+  color: #737373;
   font-size: 11px;
   padding: 7px 0;
 }
@@ -451,7 +451,7 @@
 .tool-row > summary small {
   font-size: 9px;
   flex-shrink: 0;
-  color: #a0ab94;
+  color: #737373;
 }
 .tool-row.failed > summary {
   color: #ae7843;
@@ -464,10 +464,10 @@
   flex-direction: column;
   gap: 5px;
   font-size: 11px;
-  color: #80946e;
+  color: #737373;
 }
 .tool-output {
-  background: #f2f5ed;
+  background: #f5f5f5;
   border-radius: 6px;
   padding: 12px;
   font-size: 11px;
@@ -478,9 +478,9 @@
     SFMono-Regular,
     Menlo,
     monospace;
-  color: #586c42;
-  background: #eef3e7;
-  border: 1px solid #dfe7d4;
+  color: #525252;
+  background: #f5f5f5;
+  border: 1px solid #e5e5e5;
   border-radius: 6px;
   padding: 12px;
   max-height: 140px;
@@ -493,12 +493,12 @@
 }
 .raw-details > summary {
   font-size: 10px;
-  color: #98a88a;
+  color: #737373;
 }
 .raw-details pre {
   font-size: 10px;
   padding: 10px;
-  background: #f5f7f1;
+  background: #f5f5f5;
   border-radius: 5px;
 }
 .return-bottom {
@@ -507,10 +507,10 @@
   transform: translateX(-50%);
   bottom: 17px;
   z-index: 2;
-  box-shadow: 0 3px 13px #394f2620;
+  box-shadow: 0 3px 13px #00000020;
   border-radius: 22px;
   font-size: 11px;
-  color: #6b8156;
+  color: #525252;
   padding: 8px 13px;
   background: #fff;
 }
@@ -520,19 +520,19 @@
   flex-shrink: 0;
   max-height: 55%;
   overflow: auto;
-  background: linear-gradient(#fcfdfbf2, #fcfdfb 18px);
+  background: linear-gradient(#fffffff2, #ffffff 18px);
 }
 .chat-workspace .composer {
   margin: 0;
   border-radius: 14px;
   background: white;
-  border-color: #dbe5ce;
-  box-shadow: 0 3px 15px #354d1b08;
+  border-color: #e5e5e5;
+  box-shadow: 0 3px 15px #00000008;
   padding: 16px 17px 11px;
 }
 .chat-workspace .composer:focus-within {
-  border-color: #a9c68b;
-  box-shadow: 0 0 0 3px #a9c68b14;
+  border-color: #d4d4d4;
+  box-shadow: 0 0 0 3px #d4d4d414;
 }
 .chat-workspace .composer textarea {
   font-size: 14px;
@@ -548,28 +548,28 @@
   gap: 10px;
 }
 .composer-shortcut {
-  color: #a8b39a;
+  color: #737373;
 }
 .stop-task {
   border: 0;
   background: none;
   font-size: 11px;
   padding: 5px;
-  color: #7b8e66;
+  color: #737373;
 }
 .chat-workspace .send {
   height: 31px;
   width: 31px;
   padding: 0;
   border-radius: 50%;
-  background: #426b38;
-  border-color: #426b38;
+  background: #171717;
+  border-color: #171717;
 }
 .chat-running {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #8a9e75;
+  color: #737373;
   font-size: 11px;
   min-height: 24px;
 }
@@ -586,18 +586,18 @@
   min-height: 260px;
   gap: 12px;
   justify-content: center;
-  color: #839374;
+  color: #737373;
 }
 .chat-empty .empty-mark {
-  color: #88a26b;
-  background: #edf3e5;
-  border: 1px solid #e1ead6;
+  color: #737373;
+  background: #ededed;
+  border: 1px solid #e5e5e5;
   border-radius: 18px;
   padding: 18px;
 }
 .chat-workspace .chat-empty h2 {
   font-size: 20px;
-  color: #4b623e;
+  color: #525252;
   margin-top: 10px;
 }
 .chat-workspace .chat-empty p {
@@ -606,7 +606,7 @@
 }
 .chat-workspace .chat-empty small {
   font-size: 10px;
-  color: #a2ae94;
+  color: #737373;
 }
 .approval-list {
   display: grid;
@@ -655,13 +655,13 @@
   font-size: 12px;
 }
 .approval-actions button:last-child {
-  background: #466d3e;
-  border-color: #466d3e;
+  background: #171717;
+  border-color: #171717;
   color: white;
 }
 .approval-footer {
   font-size: 9px;
-  color: #a1aa94;
+  color: #737373;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -670,7 +670,7 @@
 .approval-footer button {
   background: none;
   border: 0;
-  color: #899974;
+  color: #737373;
   font-size: 10px;
   padding: 3px;
 }

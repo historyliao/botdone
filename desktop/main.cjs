@@ -32,7 +32,7 @@ async function configure() {
     height: 530,
     resizable: false,
     title: "连接 botdone Server",
-    backgroundColor: "#f8faf8",
+    backgroundColor: "#fafafa",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       nodeIntegration: false,
@@ -59,7 +59,7 @@ async function connect(origin) {
       minWidth: 900,
       minHeight: 650,
       title: "botdone",
-      backgroundColor: "#f8faf8",
+      backgroundColor: "#fafafa",
       show: false,
       webPreferences: {
         partition: "persist:botdone-workspace",
