@@ -108,7 +108,6 @@ nav {
   gap: 6px;
 }
 nav button,
-.project-nav button,
 .sidebar-bottom > button {
   justify-content: flex-start;
   border: 0;
@@ -121,30 +120,10 @@ nav button.active {
   color: #171717;
   font-weight: 650;
 }
-.sidebar-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 26px 10px 10px;
-  color: #737373;
-  font-size: 11px;
-}
 .icon-button {
   border: 0;
   background: transparent;
   padding: 4px;
-}
-.project-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  overflow: auto;
-}
-.project-nav button {
-  font-size: 12px;
-}
-.project-nav .selected {
-  background: #ededed;
 }
 .project-dot {
   width: 6px;
@@ -302,36 +281,11 @@ p {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
-.project-card {
-  display: block;
-  text-align: left;
-  padding: 22px;
-}
-.project-card .row {
-  color: #737373;
-}
-.project-card h3 {
-  font-size: 18px;
-  margin-top: 20px;
-}
 .row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-.divider {
-  height: 1px;
-  background: #ededed;
-  margin: 18px 0;
-}
-.clamp {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 45px;
-  font-size: 12px;
 }
 .create-card {
   border: 1px dashed #d4d4d4;
@@ -814,8 +768,6 @@ summary {
   }
   .brand-dot,
   .workspace-tag,
-  .sidebar-title,
-  .project-nav,
   .connection {
     display: none;
   }
@@ -886,21 +838,21 @@ summary {
     display: none;
   }
 }
-.member-expand {
+.nav-expand {
   margin-left: auto;
   transition: transform 0.15s;
 }
-.member-expand.expanded {
+.nav-expand.expanded {
   transform: rotate(90deg);
 }
-.member-nav {
+.entity-nav {
   display: grid;
   gap: 3px;
   padding-left: 14px;
   max-height: 34vh;
   overflow-y: auto;
 }
-.member-nav button {
+.entity-nav button {
   justify-content: flex-start;
   padding: 10px;
   border: 0;
@@ -909,16 +861,16 @@ summary {
   min-width: 0;
   font-size: 12px;
 }
-.member-nav button svg {
+.entity-nav button svg {
   flex-shrink: 0;
 }
-.member-nav button span {
+.entity-nav button span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.member-nav button:hover,
-.member-nav button.selected {
+.entity-nav button:hover,
+.entity-nav button.selected {
   background: #e5e5e5;
 }
 .team-navigation {
@@ -996,7 +948,7 @@ summary {
   margin-left: auto;
 }
 @media (max-width: 700px) {
-  .member-nav {
+  .entity-nav {
     position: fixed;
     left: 65px;
     top: 175px;
@@ -1016,7 +968,30 @@ summary {
   .member-environment {
     padding: 20px;
   }
-  .member-expand {
+  .nav-expand {
     display: none;
   }
+}
+
+aside > nav {
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+}
+.project-profile {
+  display: grid;
+  gap: 20px;
+}
+.project-profile-member {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+  font-size: 13px;
+}
+.project-profile-member .pill {
+  margin-left: auto;
+}
+.project-profile .prose p {
+  overflow-wrap: anywhere;
 }

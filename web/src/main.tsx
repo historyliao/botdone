@@ -41,6 +41,7 @@ function App() {
     [page, setPage] = useState("home"),
     [memberID, setMemberID] = useState(""),
     [membersExpanded, setMembersExpanded] = useState(false),
+    [projectsExpanded, setProjectsExpanded] = useState(false),
     [projectID, setProjectID] = useState("");
   const [error, setError] = useState(""),
     [online, setOnline] = useState(false),
@@ -138,11 +139,16 @@ function App() {
     projects = Object.values(state.projects),
     currentProject = state.projects[projectID],
     currentMember = state.members[memberID];
-  function openProject(p: Project) {
+  function openProject(p: Project, workspace = true) {
     setProjectID(p.id);
-    setPage("project");
-    setTab("overview");
-    setRuntimeID(p.members.find((m) => m.id === p.managerID)?.runtimeID ?? "");
+    setProjectsExpanded(true);
+    setPage(workspace ? "project" : "project-profile");
+    if (workspace) {
+      setTab("overview");
+      setRuntimeID(
+        p.members.find((m) => m.id === p.managerID)?.runtimeID ?? "",
+      );
+    }
   }
   function openMember(m: Member, conversation = false) {
     setMemberID(m.id);
@@ -152,44 +158,19 @@ function App() {
   const header =
     page === "home"
       ? ["工作台", "团队的每一步，都清晰可见"]
-      : page === "projects"
-        ? ["项目", "把目标交给团队，一起推进"]
-        : page === "project"
-          ? [currentProject?.name ?? "项目", currentProject?.directory ?? ""]
-          : page === "member" || page === "member-profile"
-            ? [
-                currentMember?.name ?? "成员",
-                currentMember?.identity.specialty ?? "个人对话",
-              ]
-            : ["设置", "连接、数据与运行环境"];
+      : page === "project" || page === "project-profile"
+        ? [currentProject?.name ?? "项目", currentProject?.directory ?? ""]
+        : page === "member" || page === "member-profile"
+          ? [
+              currentMember?.name ?? "成员",
+              currentMember?.identity.specialty ?? "个人对话",
+            ]
+          : ["设置", "连接、数据与运行环境"];
   const currentRuntimeID =
     runtimeID ||
     currentProject?.members.find((m) => m.id === currentProject.managerID)
       ?.runtimeID ||
     "";
-  const projectCard = (p: Project) => (
-    <button
-      className="card project-card"
-      key={p.id}
-      onClick={() => openProject(p)}
-    >
-      <div className="row">
-        <FolderKanban size={21} />
-        <span className="pill">{status(p.status)}</span>
-      </div>
-      <h3>{p.name}</h3>
-      <p className="muted clamp">{p.goal}</p>
-      <div className="divider" />
-      <div className="row small muted">
-        <span>
-          {p.members.length} 名成员 ·{" "}
-          {p.items.filter((w) => w.status === "accepted").length}/
-          {p.items.length} 项交付
-        </span>
-        <ArrowUpRight size={16} />
-      </div>
-    </button>
-  );
   function conversation(key: string) {
     const m = state.members[key],
       r = state.runtimes[key];
@@ -234,104 +215,51 @@ function App() {
         </a>
         <div className="workspace-tag">YOUR AGENT WORKSPACE</div>
         <nav>
-          {(
-            [
-              ["home", "工作台", LayoutDashboard],
-              ["projects", "项目", FolderKanban],
-            ] as const
-          ).map(([key, title, Icon]) => (
-            <button
-              key={key}
-              className={
-                page === key || page === key.slice(0, -1) ? "active" : ""
-              }
-              onClick={() => setPage(key)}
-            >
-              <Icon size={18} />
-              {title}
-            </button>
-          ))}
           <button
-            className={
-              page === "member" || page === "member-profile" ? "active" : ""
+            className={page === "home" ? "active" : ""}
+            onClick={() => setPage("home")}
+          >
+            <LayoutDashboard size={18} />
+            工作台
+          </button>
+          <SidebarGroup
+            id="sidebar-projects"
+            label="项目"
+            icon={FolderKanban}
+            expanded={projectsExpanded}
+            onToggle={() => {
+              setProjectsExpanded(!projectsExpanded);
+              if (matchMedia("(max-width:700px)").matches)
+                setMembersExpanded(false);
+            }}
+            items={projects}
+            selectedID={
+              page === "project" || page === "project-profile" ? projectID : ""
             }
-            aria-expanded={membersExpanded}
-            aria-controls="sidebar-members"
-            onClick={() => setMembersExpanded(!membersExpanded)}
-          >
-            <Users size={18} />
-            成员
-            <ChevronRight
-              size={14}
-              className={`member-expand ${membersExpanded ? "expanded" : ""}`}
-            />
-          </button>
-          {membersExpanded && (
-            <div
-              id="sidebar-members"
-              className="member-nav"
-              aria-label="团队成员"
-            >
-              {members.map((m) => (
-                <button
-                  key={m.id}
-                  className={
-                    memberID === m.id &&
-                    (page === "member" || page === "member-profile")
-                      ? "selected"
-                      : ""
-                  }
-                  aria-current={
-                    memberID === m.id &&
-                    (page === "member" || page === "member-profile")
-                      ? "page"
-                      : undefined
-                  }
-                  title={`${m.name}：单击查看介绍，双击或按 Enter 进入会话`}
-                  onClick={() => openMember(m)}
-                  onDoubleClick={() => openMember(m, true)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      openMember(m, true);
-                    }
-                  }}
-                >
-                  <Cpu size={15} />
-                  <span>{m.name}</span>
-                </button>
-              ))}
-              {!members.length && (
-                <p className="muted small">还没有成员，请先添加。</p>
-              )}
-            </div>
-          )}
+            onPreview={(id) => openProject(state.projects[id], false)}
+            onOpen={(id) => openProject(state.projects[id])}
+            openLabel="进入项目"
+          />
+          <SidebarGroup
+            id="sidebar-members"
+            label="成员"
+            icon={Users}
+            itemIcon={Cpu}
+            expanded={membersExpanded}
+            onToggle={() => {
+              setMembersExpanded(!membersExpanded);
+              if (matchMedia("(max-width:700px)").matches)
+                setProjectsExpanded(false);
+            }}
+            items={members}
+            selectedID={
+              page === "member" || page === "member-profile" ? memberID : ""
+            }
+            onPreview={(id) => openMember(state.members[id])}
+            onOpen={(id) => openMember(state.members[id], true)}
+            openLabel="进入会话"
+          />
         </nav>
-        <div className="sidebar-title">
-          项目空间
-          <button
-            className="icon-button"
-            title="新建项目"
-            onClick={() => setModal("project")}
-          >
-            <Plus size={16} />
-          </button>
-        </div>
-        <div className="project-nav">
-          {projects.map((p) => (
-            <button
-              className={
-                projectID === p.id && page === "project" ? "selected" : ""
-              }
-              key={p.id}
-              onClick={() => openProject(p)}
-            >
-              <span className="project-dot" />
-              {p.name}
-            </button>
-          ))}
-          {!projects.length && <span className="muted small">还没有项目</span>}
-        </div>
         <div className="sidebar-bottom">
           <button onClick={() => setPage("settings")}>
             <Settings size={17} />
@@ -423,18 +351,22 @@ function App() {
                   </div>
                 ))}
               </div>
-              <Section title="项目空间" action={() => setPage("projects")} />
-              <div className="grid">
-                {projects.map(projectCard)}
-                <button
-                  className="create-card"
-                  onClick={() => setModal("project")}
-                >
-                  <Plus size={25} />
-                  <strong>开启一个新目标</strong>
-                  <span>创建项目，组建执行团队</span>
-                </button>
-              </div>
+              <Section title="项目空间" />
+              <button
+                className="card team-navigation"
+                onClick={() => setProjectsExpanded(true)}
+              >
+                <FolderKanban size={22} />
+                <span>
+                  <strong>
+                    {projects.length
+                      ? `${projects.length} 个项目`
+                      : "开启一个新目标"}
+                  </strong>
+                  <small>展开左侧“项目”，单击查看介绍，双击进入项目。</small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
               <Section title="你的团队" />
               <button
                 className="card team-navigation"
@@ -496,16 +428,75 @@ function App() {
                 ))}
             </>
           )}
-          {page === "projects" && (
-            <div className="grid">
-              {projects.map(projectCard)}
-              <button
-                className="create-card"
-                onClick={() => setModal("project")}
-              >
-                <Plus />
-                新建项目
-              </button>
+          {page === "project-profile" && currentProject && (
+            <div className="project-profile">
+              <section className="card prose">
+                <div className="row">
+                  <h2>{currentProject.name}</h2>
+                  <span className="pill">{status(currentProject.status)}</span>
+                </div>
+                <h3>任务目标</h3>
+                <p>{currentProject.goal}</p>
+                <h3>验收条件</h3>
+                <p>{currentProject.acceptance}</p>
+                <div className="member-introduction-actions">
+                  <button
+                    className="primary"
+                    onClick={() => openProject(currentProject)}
+                  >
+                    <FolderKanban size={16} />
+                    进入项目
+                  </button>
+                </div>
+              </section>
+              <div className="two-column">
+                <section className="card prose">
+                  <h2>项目团队</h2>
+                  {currentProject.members.map((m) => (
+                    <div className="project-profile-member" key={m.runtimeID}>
+                      <Cpu size={17} />
+                      <strong>{m.name}</strong>
+                      <span className="pill">
+                        {m.role === "manager" ? "管理者" : "执行者"}
+                      </span>
+                    </div>
+                  ))}
+                </section>
+                <section className="card member-environment">
+                  <h2>执行与进度</h2>
+                  <dl>
+                    <dt>工作目录</dt>
+                    <dd>
+                      <code>{currentProject.directory}</code>
+                    </dd>
+                    <dt>负责人</dt>
+                    <dd>
+                      {currentProject.members.find(
+                        (m) => m.id === currentProject.managerID,
+                      )?.name || "未指定"}
+                    </dd>
+                    <dt>交付进度</dt>
+                    <dd>
+                      {
+                        currentProject.items.filter(
+                          (w) => w.status === "accepted",
+                        ).length
+                      }{" "}
+                      / {currentProject.items.length} 项已验收
+                    </dd>
+                    <dt>待处理</dt>
+                    <dd>
+                      {
+                        currentProject.items.filter(
+                          (w) =>
+                            w.status === "review" || w.status === "uncertain",
+                        ).length
+                      }{" "}
+                      项待验收或核实
+                    </dd>
+                  </dl>
+                </section>
+              </div>
             </div>
           )}
           {page === "member-profile" && currentMember && (
@@ -867,6 +858,7 @@ function App() {
                     setModal(null);
                     setProjectID(String(id));
                     setPage("project");
+                    setProjectsExpanded(true);
                     setTab("overview");
                     setRuntimeID("");
                     setProjectDraft({
@@ -1203,6 +1195,77 @@ function App() {
         </Modal>
       )}
     </div>
+  );
+}
+function SidebarGroup({
+  id,
+  label,
+  icon: Icon,
+  itemIcon: ItemIcon = Icon,
+  expanded,
+  onToggle,
+  items,
+  selectedID,
+  onPreview,
+  onOpen,
+  openLabel,
+}: {
+  id: string;
+  label: string;
+  icon: typeof Users;
+  itemIcon?: typeof Users;
+  expanded: boolean;
+  onToggle: () => void;
+  items: { id: string; name: string }[];
+  selectedID: string;
+  onPreview: (id: string) => void;
+  onOpen: (id: string) => void;
+  openLabel: string;
+}) {
+  return (
+    <>
+      <button
+        className={selectedID ? "active" : ""}
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={onToggle}
+      >
+        <Icon size={18} />
+        {label}
+        <ChevronRight
+          size={14}
+          className={`nav-expand ${expanded ? "expanded" : ""}`}
+        />
+      </button>
+      {expanded && (
+        <div id={id} className="entity-nav" aria-label={`${label}列表`}>
+          {items.map((item) => (
+            <button
+              key={item.id}
+              className={item.id === selectedID ? "selected" : ""}
+              aria-current={item.id === selectedID ? "page" : undefined}
+              title={`${item.name}：单击查看介绍，双击或按 Enter ${openLabel}`}
+              onClick={() => onPreview(item.id)}
+              onDoubleClick={() => onOpen(item.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  onOpen(item.id);
+                }
+              }}
+            >
+              <ItemIcon size={15} />
+              <span>{item.name}</span>
+            </button>
+          ))}
+          {!items.length && (
+            <p className="muted small">
+              还没有{label}，请先{label === "成员" ? "添加" : "新建"}。
+            </p>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 function Section({ title, action }: { title: string; action?: () => void }) {
