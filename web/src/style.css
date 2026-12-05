@@ -1009,7 +1009,7 @@ nav .sidebar-create {
   justify-content: center;
 }
 .sidebar-group-heading:hover .sidebar-create,
-.sidebar-group-heading:focus-within .sidebar-create {
+.sidebar-group-heading:has(:focus-visible) .sidebar-create {
   opacity: 1;
   pointer-events: auto;
 }
