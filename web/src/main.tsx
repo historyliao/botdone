@@ -239,6 +239,8 @@ function App() {
             onPreview={(id) => openProject(state.projects[id], false)}
             onOpen={(id) => openProject(state.projects[id])}
             openLabel="进入项目"
+            createLabel="新建项目"
+            onCreate={() => setModal("project")}
           />
           <SidebarGroup
             id="sidebar-members"
@@ -258,6 +260,12 @@ function App() {
             onPreview={(id) => openMember(state.members[id])}
             onOpen={(id) => openMember(state.members[id], true)}
             openLabel="进入会话"
+            createLabel="添加成员"
+            onCreate={() => {
+              setReturnProject(false);
+              setMember(newMember());
+              setModal("member");
+            }}
           />
         </nav>
         <div className="sidebar-bottom">
@@ -281,21 +289,6 @@ function App() {
         <header>
           <div className="breadcrumb">
             Workspace <ChevronRight size={13} /> {header[0]}
-          </div>
-          <div className="header-actions">
-            <button
-              onClick={() => {
-                setMember(newMember());
-                setModal("member");
-              }}
-            >
-              <Plus size={16} />
-              添加成员
-            </button>
-            <button className="primary" onClick={() => setModal("project")}>
-              <Plus size={16} />
-              新建项目
-            </button>
           </div>
         </header>
         <div className="page">
@@ -1209,6 +1202,8 @@ function SidebarGroup({
   onPreview,
   onOpen,
   openLabel,
+  createLabel,
+  onCreate,
 }: {
   id: string;
   label: string;
@@ -1221,22 +1216,34 @@ function SidebarGroup({
   onPreview: (id: string) => void;
   onOpen: (id: string) => void;
   openLabel: string;
+  createLabel: string;
+  onCreate: () => void;
 }) {
   return (
     <>
-      <button
-        className={selectedID ? "active" : ""}
-        aria-expanded={expanded}
-        aria-controls={id}
-        onClick={onToggle}
-      >
-        <Icon size={18} />
-        {label}
-        <ChevronRight
-          size={14}
-          className={`nav-expand ${expanded ? "expanded" : ""}`}
-        />
-      </button>
+      <div className="sidebar-group-heading">
+        <button
+          className={selectedID ? "active" : ""}
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={onToggle}
+        >
+          <Icon size={18} />
+          {label}
+          <ChevronRight
+            size={14}
+            className={`nav-expand ${expanded ? "expanded" : ""}`}
+          />
+        </button>
+        <button
+          className="sidebar-create"
+          aria-label={createLabel}
+          title={createLabel}
+          onClick={onCreate}
+        >
+          <Plus size={16} />
+        </button>
+      </div>
       {expanded && (
         <div id={id} className="entity-nav" aria-label={`${label}列表`}>
           {items.map((item) => (

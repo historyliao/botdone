@@ -180,10 +180,6 @@ header {
   font-size: 12px;
   color: #737373;
 }
-.header-actions {
-  display: flex;
-  gap: 10px;
-}
 .page {
   padding: 35px 38px 65px;
   max-width: 1480px;
@@ -791,9 +787,6 @@ summary {
   .breadcrumb {
     display: none;
   }
-  .header-actions button {
-    font-size: 11px;
-  }
   .page {
     padding: 20px 15px;
   }
@@ -994,4 +987,36 @@ aside > nav {
 }
 .project-profile .prose p {
   overflow-wrap: anywhere;
+}
+
+.sidebar-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sidebar-group-heading > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+nav .sidebar-create {
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  margin-right: 4px;
+  flex-shrink: 0;
+  justify-content: center;
+}
+nav .sidebar-create:hover {
+  background: #e5e5e5;
+}
+@media (max-width: 700px) {
+  .sidebar-group-heading {
+    flex-direction: column;
+  }
+  nav .sidebar-create {
+    margin-right: 0;
+  }
+  main > header {
+    display: none;
+  }
 }
