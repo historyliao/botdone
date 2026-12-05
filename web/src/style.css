@@ -355,13 +355,6 @@ p {
   display: grid;
   gap: 12px;
 }
-.member-card {
-  width: 100%;
-  text-align: left;
-  justify-content: flex-start;
-  padding: 18px 20px;
-  gap: 15px;
-}
 .avatar {
   background: #ededed;
   border: 1px solid #e5e5e5;
@@ -377,20 +370,6 @@ p {
   color: #737373;
   background: #ededed;
   border-color: #e5e5e5;
-}
-.member-card strong {
-  font-size: 13px;
-}
-.member-card .small {
-  margin-top: 6px;
-  font-size: 11px;
-}
-.member-card .pill {
-  margin-left: auto;
-}
-.member-card > .muted {
-  width: 90px;
-  text-align: right;
 }
 .attention {
   width: 100%;
@@ -879,13 +858,6 @@ summary {
   .page-heading > .pill {
     display: none;
   }
-  .member-card {
-    padding: 13px;
-    gap: 9px;
-  }
-  .member-card > .muted {
-    display: none;
-  }
   .page-heading h1 {
     font-size: 25px;
   }
@@ -911,6 +883,140 @@ summary {
     font-size: 8px;
   }
   footer span:last-child {
+    display: none;
+  }
+}
+.member-expand {
+  margin-left: auto;
+  transition: transform 0.15s;
+}
+.member-expand.expanded {
+  transform: rotate(90deg);
+}
+.member-nav {
+  display: grid;
+  gap: 3px;
+  padding-left: 14px;
+  max-height: 34vh;
+  overflow-y: auto;
+}
+.member-nav button {
+  justify-content: flex-start;
+  padding: 10px;
+  border: 0;
+  background: transparent;
+  gap: 9px;
+  min-width: 0;
+  font-size: 12px;
+}
+.member-nav button svg {
+  flex-shrink: 0;
+}
+.member-nav button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-nav button:hover,
+.member-nav button.selected {
+  background: #e5e5e5;
+}
+.team-navigation {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 16px;
+  text-align: left;
+  padding: 22px;
+}
+.team-navigation > span {
+  flex: 1;
+}
+.team-navigation small {
+  display: block;
+  margin-top: 7px;
+  color: #737373;
+}
+.member-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.member-introduction,
+.member-environment {
+  padding: 26px;
+  min-width: 0;
+}
+.member-introduction {
+  grid-column: 1 / -1;
+}
+.member-introduction-heading {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 28px;
+}
+.member-introduction-heading .pill {
+  margin-left: auto;
+}
+.member-introduction-heading p {
+  margin: 5px 0 0;
+  font-size: 12px;
+}
+.member-specialty {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.member-introduction-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 26px;
+}
+.member-environment dl {
+  display: grid;
+  gap: 10px;
+  margin: 22px 0 0;
+  font-size: 12px;
+}
+.member-environment dt {
+  color: #737373;
+}
+.member-environment dd {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.member-projects {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+}
+.member-projects button {
+  justify-content: flex-start;
+}
+.member-projects .pill {
+  margin-left: auto;
+}
+@media (max-width: 700px) {
+  .member-nav {
+    position: fixed;
+    left: 65px;
+    top: 175px;
+    width: 220px;
+    padding: 10px;
+    max-height: 50vh;
+    background: #fafafa;
+    border: 1px solid #e5e5e5;
+    border-radius: 10px;
+    box-shadow: 0 8px 25px #0002;
+    z-index: 6;
+  }
+  .member-profile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .member-introduction,
+  .member-environment {
+    padding: 20px;
+  }
+  .member-expand {
     display: none;
   }
 }
