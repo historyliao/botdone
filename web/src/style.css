@@ -999,12 +999,25 @@ aside > nav {
   min-width: 0;
 }
 nav .sidebar-create {
+  opacity: 0;
+  pointer-events: none;
   width: 28px;
   height: 28px;
   padding: 4px;
   margin-right: 4px;
   flex-shrink: 0;
   justify-content: center;
+}
+.sidebar-group-heading:hover .sidebar-create,
+.sidebar-group-heading:focus-within .sidebar-create {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  nav .sidebar-create {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 nav .sidebar-create:hover {
   background: #e5e5e5;
