@@ -161,3 +161,5 @@ launchctl bootout "gui/$(id -u)/dev.botdone.server"
 当前 Server 不提供用户认证，仍只监听回环地址并校验 Host、写入 Origin 和 WebSocket Origin。远端 botdoned 的 WSS 身份校验及 SSH 认证保持原有协议。安装器仅在升级旧版服务时读取旧启动日志以核实活动状态，新 Server 不生成登录 token。
 
 成员表单不展示 Codex/DSH 路径、DSH profile 或执行节点 WSS 地址。Server 通过 SSH 登录环境查找命令，找不到时检查常见安装位置（含 ~/.local/bin、nvm）；旧成员保存的绝对路径仍优先兼容。未找到 Agent 会报告安装/PATH 错误，不会在本机代执行。新成员的 botdoned 地址、端口和证书由部署流程获取，并自动建立 SSH 隧道，无需手填。
+
+成员聊天支持全高工作台、Markdown/表格/代码高亮与复制、工具步骤折叠、审批卡片，以及切换成员时保留草稿和阅读位置。交互规则与实现方案见 [成员聊天工作台设计](docs/chat-workspace-design.md)。

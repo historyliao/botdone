@@ -101,6 +101,7 @@ type Message struct {
 	At        string `json:"at"`
 }
 type Runtime struct {
+	Chat        []ChatEntry       `json:"chat,omitempty"`
 	Actions     []string          `json:"actions,omitempty"`
 	ID          string            `json:"id"`
 	Connected   bool              `json:"connected"`

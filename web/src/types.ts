@@ -57,6 +57,12 @@ export interface Message {
   at: string;
 }
 export interface Permission {
+  presentation?: {
+    title: string;
+    reason?: string;
+    command?: string;
+    files?: string[];
+  };
   choices?: { optionId: string; name: string }[];
   id: string;
   method: string;
@@ -66,6 +72,7 @@ export interface Permission {
   };
 }
 export interface Runtime {
+  chat?: ChatEntry[];
   actions?: string[];
   id: string;
   connected: boolean;
@@ -99,3 +106,21 @@ export const labels: Record<string, string> = {
   accepted: "已通过",
   uncertain: "结果待确认",
 };
+export interface ToolView {
+  id: string;
+  title: string;
+  status: string;
+  command?: string;
+  output?: string;
+  files?: string[];
+  details: string;
+}
+export interface ChatEntry {
+  id: string;
+  kind: string;
+  message?: Message;
+  tools?: ToolView[];
+  summary?: string;
+  active?: boolean;
+  failed?: boolean;
+}

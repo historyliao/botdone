@@ -215,7 +215,33 @@ function App() {
     const m = state.members[key],
       r = state.runtimes[key];
     if (!m || !r) return <div className="empty">请选择一名成员开始对话。</div>;
-    return <Conversation key={key} member={m} runtime={r} perform={perform} />;
+    return (
+      <Conversation
+        key={key}
+        member={m}
+        runtime={r}
+        perform={perform}
+        onEdit={
+          !m.identity.projectID
+            ? () => {
+                setMember(m);
+                setModal("member");
+              }
+            : undefined
+        }
+        onDelete={
+          !m.identity.projectID
+            ? () => {
+                void perform({ type: "delete-member", id: m.id }).then(
+                  (result) => {
+                    if (result) setPage("members");
+                  },
+                );
+              }
+            : undefined
+        }
+      />
+    );
   }
   return (
     <div className="app">
@@ -281,7 +307,13 @@ function App() {
           </div>
         </div>
       </aside>
-      <main>
+      <main
+        className={
+          page === "member" || (page === "project" && tab === "chat")
+            ? "conversation-page"
+            : undefined
+        }
+      >
         <header>
           <div className="breadcrumb">
             Workspace <ChevronRight size={13} /> {header[0]}
@@ -303,16 +335,18 @@ function App() {
           </div>
         </header>
         <div className="page">
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow">BOTDONE / TEAM OPERATIONS</div>
-              <h1>{header[0]}</h1>
-              <p className="muted">{header[1]}</p>
+          {page !== "member" && (
+            <div className="page-heading">
+              <div>
+                <div className="eyebrow">BOTDONE / TEAM OPERATIONS</div>
+                <h1>{header[0]}</h1>
+                <p className="muted">{header[1]}</p>
+              </div>
+              <span className="pill">
+                {online ? "LIVE WORKSPACE" : "OFFLINE"}
+              </span>
             </div>
-            <span className="pill">
-              {online ? "LIVE WORKSPACE" : "OFFLINE"}
-            </span>
-          </div>
+          )}
           {error && (
             <div className="error" role="alert">
               {error}
@@ -442,37 +476,7 @@ function App() {
               )}
             </div>
           )}
-          {page === "member" && currentMember && (
-            <>
-              <div className="toolbar">
-                <span className="pill">{currentMember.identity.role}</span>
-                <span className="muted">
-                  {currentMember.backend.toUpperCase()} · {currentMember.host}
-                </span>
-                <div className="spacer" />
-                <button
-                  onClick={() => {
-                    setMember(currentMember);
-                    setModal("member");
-                  }}
-                >
-                  编辑成员
-                </button>
-                <button
-                  onClick={() =>
-                    void perform({ type: "delete-member", id: memberID }).then(
-                      (r) => {
-                        if (r) setPage("members");
-                      },
-                    )
-                  }
-                >
-                  删除成员
-                </button>
-              </div>
-              {conversation(memberID)}
-            </>
-          )}
+          {page === "member" && currentMember && conversation(memberID)}
           {page === "project" && currentProject && (
             <>
               <div className="tabs">

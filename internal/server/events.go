@@ -103,7 +103,7 @@ func (a *App) remoteEvent(key string, event Object) error {
 			case "item/agentMessage/delta":
 				appendMessage(r, str(body["itemId"]), "assistant", str(body["delta"]), "text", true)
 			case "item/commandExecution/outputDelta":
-				appendMessage(r, str(body["itemId"]), "tool", str(body["delta"]), "tool", true)
+				recordTool(r, str(body["itemId"]), Object{"type": "commandExecution"}, str(body["delta"]))
 			case "item/started", "item/completed":
 				item := obj(body["item"])
 				kind := str(item["type"])
@@ -113,7 +113,10 @@ func (a *App) remoteEvent(key string, event Object) error {
 				case "userMessage":
 				case "reasoning":
 				default:
-					appendMessage(r, str(item["id"]), "tool", string(encoded(item)), "tool", false)
+					if method == "item/completed" && item["status"] == nil {
+						item["status"] = "completed"
+					}
+					recordTool(r, str(item["id"]), item, "")
 				}
 			case "session/update":
 				u := obj(body["update"])
@@ -123,7 +126,7 @@ func (a *App) remoteEvent(key string, event Object) error {
 				case "agent_message_chunk":
 					appendMessage(r, str(u["messageId"]), "assistant", str(content["text"]), "text", true)
 				case "tool_call", "tool_call_update":
-					appendMessage(r, str(u["toolCallId"]), "tool", string(encoded(u)), "tool", false)
+					recordTool(r, str(u["toolCallId"]), u, "")
 				}
 			case "error":
 				r.Error = fmt.Sprint(body)

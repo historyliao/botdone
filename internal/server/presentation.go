@@ -40,7 +40,9 @@ func decorate(s *State) {
 		}
 		for _, prompt := range r.Permissions {
 			prompt["choices"] = permissionChoices(prompt)
+			prompt["presentation"] = permissionView(prompt, r)
 		}
+		r.Chat = chatEntries(r)
 		s.Runtimes[key] = r
 	}
 	for key, p := range s.Projects {
