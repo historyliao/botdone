@@ -14,6 +14,10 @@ type Session struct {
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
 	Draft     string `json:"draft,omitempty"`
+	// Environment records which execution target created the session. Empty
+	// means the session belongs to the member's current environment.
+	Environment string `json:"environment,omitempty"`
+	Foreign     bool   `json:"foreign,omitempty"`
 }
 
 func viewedSession(r Runtime) string {
@@ -30,7 +34,7 @@ func sessionIndex(r *Runtime, key string) int {
 	}
 	return -1
 }
-func normalizeSessions(r *Runtime) {
+func normalizeSessions(r *Runtime, environment string) {
 	indices := map[string]int{}
 	for i, s := range r.Sessions {
 		indices[s.ID] = i
@@ -40,7 +44,7 @@ func normalizeSessions(r *Runtime) {
 			return i
 		}
 		i := len(r.Sessions)
-		r.Sessions = append(r.Sessions, Session{ID: key, CreatedAt: at, UpdatedAt: at})
+		r.Sessions = append(r.Sessions, Session{ID: key, CreatedAt: at, UpdatedAt: at, Environment: environment})
 		indices[key] = i
 		return i
 	}
@@ -65,6 +69,13 @@ func normalizeSessions(r *Runtime) {
 	}
 	if r.SessionID != "" {
 		ensure(r.SessionID, now())
+	}
+	if environment != "" {
+		for i := range r.Sessions {
+			if r.Sessions[i].Environment == "" {
+				r.Sessions[i].Environment = environment
+			}
+		}
 	}
 	sort.SliceStable(r.Sessions, func(i, j int) bool { return timestampBefore(r.Sessions[j].UpdatedAt, r.Sessions[i].UpdatedAt) })
 }

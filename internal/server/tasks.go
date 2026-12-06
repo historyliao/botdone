@@ -55,8 +55,14 @@ func (a *App) submit(v Action) error {
 		} else if v.SessionID != "" {
 			target = v.SessionID
 		}
-		if target != "" && sessionIndex(&r, target) < 0 {
-			return fmt.Errorf("会话不属于该成员")
+		if target != "" {
+			i := sessionIndex(&r, target)
+			if i < 0 {
+				return fmt.Errorf("会话不属于该成员")
+			}
+			if !m.ownsSession(r.Sessions[i]) {
+				return fmt.Errorf("该会话属于旧执行环境，请新建会话")
+			}
 		}
 		r.Busy = true
 		r.Submitted = true
@@ -67,7 +73,7 @@ func (a *App) submit(v Action) error {
 			return e
 		}
 		r.Messages = append(r.Messages, Message{messageID, "user", text, "text", target, now()})
-		normalizeSessions(&r)
+		normalizeSessions(&r, m.environment().key())
 		s.Runtimes[key] = r
 		return nil
 	})
@@ -233,6 +239,18 @@ func (a *App) sessionAction(v Action) (any, error) {
 		if e := s.gate(m); e != nil {
 			return e
 		}
+		if v.Type == "resume-session" {
+			if v.SessionID == "" {
+				return fmt.Errorf("请选择会话")
+			}
+			i := sessionIndex(&r, v.SessionID)
+			if i < 0 {
+				return fmt.Errorf("会话不属于该成员")
+			}
+			if !m.ownsSession(r.Sessions[i]) {
+				return fmt.Errorf("该会话属于旧执行环境，请新建会话")
+			}
+		}
 		if r.ViewedSessionID == "" {
 			r.ViewedSessionID = r.SessionID
 		}
@@ -253,16 +271,21 @@ func (a *App) sessionAction(v Action) (any, error) {
 	if v.Type == "new-session" {
 		result, err := a.createSession(p, m)
 		if err == nil {
-			err = a.updateRuntime(v.ID, func(r *Runtime) { _ = selectSession(r, r.SessionID) })
+			var selectErr error
+			err = a.updateRuntime(v.ID, func(r *Runtime) { selectErr = selectSession(r, r.SessionID) })
+			if err == nil {
+				err = selectErr
+			}
 		}
 		return result, err
 	}
-	if v.SessionID == "" {
-		return nil, fmt.Errorf("请选择会话")
-	}
 	result, e := a.resumeSession(p, m, v.SessionID)
 	if e == nil {
-		e = a.updateRuntime(v.ID, func(r *Runtime) { _ = selectSession(r, v.SessionID) })
+		var selectErr error
+		e = a.updateRuntime(v.ID, func(r *Runtime) { selectErr = selectSession(r, v.SessionID) })
+		if e == nil {
+			e = selectErr
+		}
 	}
 	return result, e
 }

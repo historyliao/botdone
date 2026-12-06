@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -47,6 +48,7 @@ type Member struct {
 	Host             string   `json:"host"`
 	User             string   `json:"user"`
 	Port             string   `json:"port"`
+	SSHIdentity      string   `json:"sshIdentity,omitempty"`
 	IdentityFile     string   `json:"identityFile"`
 	Backend          string   `json:"backend"`
 	CodexPath        string   `json:"codexPath"`
@@ -146,8 +148,79 @@ func (m Member) executable() string {
 	}
 	return m.CodexPath
 }
+
+// sshPort treats an omitted port as the SSH default so that "host" and
+// "host:22" describe the same account.
+func sshPort(m Member) string {
+	if m.Port == "" {
+		return "22"
+	}
+	return m.Port
+}
+
+// sameEnvironment compares the effective remote account and server, which is
+// what actually makes two members share a working tree. Credentials and client
+// paths do not create a different remote environment.
 func sameEnvironment(a, b Member) bool {
-	return a.Host == b.Host && a.User == b.User && a.Port == b.Port && a.IdentityFile == b.IdentityFile
+	if a.SSHIdentity != "" && b.SSHIdentity != "" {
+		return a.SSHIdentity == b.SSHIdentity
+	}
+	// DaemonURL is intentionally excluded here: it changes the WSS route, not
+	// the SSH account/directory whose working tree the gate protects.
+	return sameRawSSH(a, b)
+}
+func sameRawSSH(a, b Member) bool {
+	return strings.EqualFold(a.Host, b.Host) && a.User == b.User && sshPort(a) == sshPort(b)
+}
+func rawEnvironmentIdentity(m Member) string {
+	raw, _ := json.Marshal(struct {
+		Host string `json:"host"`
+		User string `json:"user"`
+		Port string `json:"port"`
+	}{strings.ToLower(m.Host), m.User, sshPort(m)})
+	sum := sha256.Sum256(raw)
+	return "raw:" + hex.EncodeToString(sum[:16])
+}
+func (m Member) account() string {
+	if m.SSHIdentity != "" {
+		return m.SSHIdentity
+	}
+	return rawEnvironmentIdentity(m)
+}
+
+type executionEnvironment struct {
+	Account    string `json:"account"`
+	Backend    string `json:"backend"`
+	Directory  string `json:"directory"`
+	DshProfile string `json:"dshProfile"`
+	DaemonURL  string `json:"daemonURL"`
+}
+
+func (m Member) environment() executionEnvironment {
+	profile := m.DshProfile
+	if profile == "" {
+		profile = "acp"
+	}
+	return executionEnvironment{
+		Account:    m.account(),
+		Backend:    m.Backend,
+		Directory:  filepath.Clean(m.Directory),
+		DshProfile: profile,
+		DaemonURL:  m.DaemonURL,
+	}
+}
+func (e executionEnvironment) key() string {
+	return "v1:" + string(encoded(e))
+}
+func sameExecutionEnvironment(a, b Member) bool {
+	return a.environment() == b.environment()
+}
+
+// ownsSession reports whether the session belongs to the member's current
+// environment. Sessions created before environments were tracked have no
+// marker and are treated as belonging to the current environment.
+func (m Member) ownsSession(s Session) bool {
+	return s.Environment == "" || s.Environment == m.environment().key()
 }
 func ended(p Project) bool         { return p.Status == "completed" || p.Status == "archived" }
 func (p *Project) log(text string) { p.Activity = append(p.Activity, Activity{id(), now(), text}) }
@@ -187,6 +260,9 @@ func validateMember(m Member) error {
 	return nil
 }
 func (s State) gate(m Member) error {
+	if current, ok := s.Members[m.ID]; ok {
+		m = current
+	}
 	if m.Identity.ProjectID != "" {
 		p, ok := s.Projects[m.Identity.ProjectID]
 		if !ok || ended(p) {

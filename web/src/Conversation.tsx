@@ -40,6 +40,9 @@ function persistDraft(
     .catch(() => {});
   return next;
 }
+function forgetDraft(key: string, text: string) {
+  if (localDrafts.get(key) === text) localDrafts.delete(key);
+}
 const statusLabels: Record<string, string> = {
   running: "执行中",
   pending: "等待执行",
@@ -159,7 +162,7 @@ export function Conversation(props: ConversationProps) {
           {r.sessions?.map((s) => (
             <button
               key={s.id}
-              className={selected === s.id ? "selected" : ""}
+              className={`${selected === s.id ? "selected" : ""}${s.foreign ? " foreign" : ""}`}
               aria-current={selected === s.id ? "page" : undefined}
               title={s.id}
               onClick={() =>
@@ -172,6 +175,7 @@ export function Conversation(props: ConversationProps) {
             >
               <strong>{s.title || `新会话 · ${s.id.slice(0, 8)}`}</strong>
               <span>{s.preview || "暂无消息"}</span>
+              {s.foreign && <em className="foreign-badge">旧环境</em>}
               <small>
                 {s.id === r.sessionID && (r.running || r.busy)
                   ? "执行中 · "
@@ -208,6 +212,8 @@ function ConversationContent({
   const sessionID = r.viewedSessionID || r.sessionID;
   const draftKey = member.id + ":" + sessionID;
   const viewingActive = sessionID === r.sessionID;
+  const foreign =
+    r.sessions?.find((session) => session.id === sessionID)?.foreign === true;
   const [answers, setAnswers] = useState<
       Record<string, Record<string, string>>
     >({}),
@@ -229,6 +235,20 @@ function ConversationContent({
     mounted = useRef(true);
   performRef.current = perform;
   currentText.current = text;
+  async function persistLocalDraft(value: string) {
+    const saved = await persistDraft(
+      draftKey,
+      member.id,
+      sessionID,
+      value,
+      performRef.current,
+    );
+    if (saved) {
+      forgetDraft(draftKey, value);
+      if (currentText.current === value) savedText.current = value;
+    }
+    return saved;
+  }
   const allowed = (type: string) => r.actions?.includes(type) ?? false;
   const entries =
     r.chat ??
@@ -268,25 +288,23 @@ function ConversationContent({
       mounted.current = false;
       clearTimeout(timer.current);
       if (currentText.current !== savedText.current) {
-        const value = currentText.current;
-        void persistDraft(
-          draftKey,
-          member.id,
-          sessionID,
-          value,
-          performRef.current,
-        );
+        void persistLocalDraft(currentText.current);
       }
     };
   }, [member.id]);
   useEffect(() => {
     if (
+      !pending &&
       !draftQueues.has(draftKey) &&
       r.draft !== savedText.current &&
       currentText.current === savedText.current
     ) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      generation.current++;
       savedText.current = r.draft;
-      localDrafts.set(draftKey, r.draft);
+      currentText.current = r.draft;
+      localDrafts.delete(draftKey);
       setText(r.draft);
     }
   }, [r.draft, pending]);
@@ -304,27 +322,12 @@ function ConversationContent({
     currentText.current = value;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      savedText.current = value;
-      void persistDraft(
-        draftKey,
-        member.id,
-        sessionID,
-        value,
-        performRef.current,
-      );
+      void persistLocalDraft(value);
     }, 600);
   }
   async function flush() {
     clearTimeout(timer.current);
-    const value = currentText.current;
-    savedText.current = value;
-    return await persistDraft(
-      draftKey,
-      member.id,
-      sessionID,
-      value,
-      performRef.current,
-    );
+    return await persistLocalDraft(currentText.current);
   }
   function toBottom() {
     following.current = true;
@@ -333,7 +336,8 @@ function ConversationContent({
       viewport.current.scrollTop = viewport.current.scrollHeight;
   }
   async function send() {
-    if (pending || !allowed("send") || !currentText.current.trim()) return;
+    if (pending || foreign || !allowed("send") || !currentText.current.trim())
+      return;
     const value = currentText.current,
       version = generation.current;
     setPending(true);
@@ -349,16 +353,10 @@ function ConversationContent({
         if (version === generation.current) {
           currentText.current = "";
           savedText.current = "";
-          localDrafts.set(draftKey, "");
+          localDrafts.delete(draftKey);
           if (mounted.current) setText("");
         } else {
-          await persistDraft(
-            draftKey,
-            member.id,
-            sessionID,
-            currentText.current,
-            performRef.current,
-          );
+          await persistLocalDraft(currentText.current);
         }
         toBottom();
       }
@@ -437,7 +435,18 @@ function ConversationContent({
         </span>
         <span title={member.directory}>{member.directory}</span>
       </div>
-      {!viewingActive && (
+      {foreign && (
+        <div className="viewing-history foreign-session">
+          <span>此会话属于旧执行环境，历史可查看，不能继续发送。</span>
+          <button
+            disabled={!allowed("new-session")}
+            onClick={() => void perform({ type: "new-session", id: member.id })}
+          >
+            新建会话
+          </button>
+        </div>
+      )}
+      {!viewingActive && !foreign && (
         <div className="viewing-history">
           <span>
             {r.running || r.busy
@@ -641,9 +650,11 @@ function ConversationContent({
               value={text}
               disabled={pending}
               placeholder={
-                r.running
-                  ? "可以先写下下一条消息…"
-                  : `给 ${member.name} 发送消息…`
+                foreign
+                  ? "旧环境会话不可发送，请新建会话"
+                  : r.running
+                    ? "可以先写下下一条消息…"
+                    : `给 ${member.name} 发送消息…`
               }
               onChange={(e) => changeText(e.target.value)}
               onCompositionStart={() => {
@@ -690,7 +701,9 @@ function ConversationContent({
                 )}
                 <button
                   className="send"
-                  disabled={pending || !allowed("send") || !text.trim()}
+                  disabled={
+                    pending || foreign || !allowed("send") || !text.trim()
+                  }
                   aria-label="发送消息"
                   onClick={() => void send()}
                 >

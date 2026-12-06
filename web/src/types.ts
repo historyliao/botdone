@@ -11,6 +11,7 @@ export interface Member {
   host: string;
   user: string;
   port: string;
+  sshIdentity?: string;
   identityFile: string;
   backend: string;
   codexPath: string;
@@ -77,6 +78,8 @@ export interface Session {
   preview?: string;
   createdAt: string;
   updatedAt: string;
+  environment?: string;
+  foreign?: boolean;
 }
 export interface Runtime {
   sessions?: Session[];

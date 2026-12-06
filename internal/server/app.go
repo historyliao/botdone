@@ -39,6 +39,12 @@ func Open(c Config) (*App, error) {
 			return nil, e
 		}
 	}
+	for k, m := range s.Members {
+		if m.SSHIdentity == "" {
+			m.SSHIdentity = memberIdentity(m)
+			s.Members[k] = m
+		}
+	}
 	for k, r := range s.Runtimes {
 		if len(r.Sessions) == 0 {
 			if r.SessionID == "" {
@@ -57,7 +63,11 @@ func Open(c Config) (*App, error) {
 				}
 			}
 		}
-		normalizeSessions(&r)
+		environment := ""
+		if m, ok := s.Members[k]; ok {
+			environment = m.environment().key()
+		}
+		normalizeSessions(&r, environment)
 		if e := saveSessionDraft(&r, viewedSession(r), r.Draft); e != nil {
 			st.close()
 			return nil, e
@@ -234,11 +244,20 @@ func (a *App) Action(v Action) (any, error) {
 			if e := validateMember(m); e != nil {
 				return e
 			}
-			if old, ok := s.Members[m.ID]; ok {
+			old, exists := s.Members[m.ID]
+			m.SSHIdentity = memberIdentity(m)
+			if m.SSHIdentity == "" && exists && sameRawSSH(old, m) {
+				// Transient ssh -G failures must not look like an environment change.
+				m.SSHIdentity = old.SSHIdentity
+			}
+			if exists {
 				if old.Identity.ProjectID != "" {
 					return fmt.Errorf("不能编辑项目运行身份")
 				}
-				r := s.Runtimes[m.ID]
+				r, hasRuntime := s.Runtimes[m.ID]
+				if !hasRuntime {
+					r = newRuntime(m.ID)
+				}
 				if r.Connected || r.Desired || busy(r) {
 					return fmt.Errorf("请先停止任务并断开成员")
 				}
@@ -256,6 +275,30 @@ func (a *App) Action(v Action) (any, error) {
 				old.Name = m.Name
 				if !reflect.DeepEqual(old, m) && r.RunID != "" {
 					return fmt.Errorf("请先停止远端实例后修改运行配置")
+				}
+				if !sameExecutionEnvironment(old, m) {
+					if key := viewedSession(r); key != "" && sessionIndex(&r, key) >= 0 {
+						if e := saveSessionDraft(&r, key, r.Draft); e != nil {
+							return e
+						}
+						r.Draft = ""
+					}
+					for i := range r.Sessions {
+						if r.Sessions[i].Environment == "" {
+							r.Sessions[i].Environment = old.environment().key()
+						}
+					}
+					r.ID = m.ID
+					r.SessionID = ""
+					r.ViewedSessionID = ""
+					r.TurnID = ""
+					r.Submitted = false
+					r.Permissions = map[string]Object{}
+					r.Error = ""
+					r.Status = "未连接"
+					m.LastThreadID = ""
+					m.LastDshSessionID = ""
+					s.Runtimes[m.ID] = r
 				}
 			}
 			s.Members[m.ID] = m
@@ -500,7 +543,11 @@ func (a *App) updateRuntime(key string, fn func(*Runtime)) error {
 			return fmt.Errorf("成员不存在")
 		}
 		fn(&r)
-		normalizeSessions(&r)
+		environment := ""
+		if m, ok := s.Members[key]; ok {
+			environment = m.environment().key()
+		}
+		normalizeSessions(&r, environment)
 		s.Runtimes[key] = r
 		a.refreshWork(s, key)
 		return nil

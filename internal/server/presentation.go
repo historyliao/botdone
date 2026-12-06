@@ -7,6 +7,10 @@ func decorate(s *State) {
 	}
 	for key, r := range s.Runtimes {
 		m := s.Members[key]
+		environment := m.environment().key()
+		for i := range r.Sessions {
+			r.Sessions[i].Foreign = r.Sessions[i].Environment != "" && r.Sessions[i].Environment != environment
+		}
 		r.Actions = []string{"open-session", "sessions", "draft", "service-status", "service-logs", "service-restart"}
 		if !r.Desired && !r.Connected && !r.Busy {
 			r.Actions = append(r.Actions, "connect")

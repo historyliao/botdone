@@ -18,6 +18,13 @@ import (
 	"time"
 )
 
+func TestMain(m *testing.M) {
+	original := memberIdentity
+	memberIdentity = func(m Member) string { return rawEnvironmentIdentity(m) }
+	code := m.Run()
+	memberIdentity = original
+	os.Exit(code)
+}
 func testApp(t *testing.T) *App {
 	t.Helper()
 	a, e := Open(Config{Database: filepath.Join(t.TempDir(), "server.sqlite")})
@@ -115,6 +122,25 @@ func TestEnvironmentAndGlobalDirectoryGate(t *testing.T) {
 	}
 	if s.gate(other) != nil {
 		t.Fatal("unrelated host blocked")
+	}
+}
+func TestSharedDirectoryGateIgnoresIdentityFile(t *testing.T) {
+	a := testApp(t)
+	first := testMember(t, a, "worker")
+	first.IdentityFile = "/keys/first"
+	if _, e := a.Action(Action{Type: "save-member", Member: first}); e != nil {
+		t.Fatal(e)
+	}
+	second := testMember(t, a, "worker")
+	second.IdentityFile = "/keys/second"
+	if _, e := a.Action(Action{Type: "save-member", Member: second}); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.updateRuntime(first.ID, func(r *Runtime) { r.Running = true }); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.Snapshot().gate(second); e == nil {
+		t.Fatal("different identity files bypassed the shared-directory gate")
 	}
 }
 func TestEventReplayAndRestartSafety(t *testing.T) {

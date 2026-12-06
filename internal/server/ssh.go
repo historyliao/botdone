@@ -167,21 +167,73 @@ func (a *App) deferredUpgrade(m Member) {
 	}
 }
 
-func sshHostname(parent context.Context, m Member) (string, error) {
+type sshTarget struct {
+	Host string
+	Port string
+	User string
+}
+
+func (t sshTarget) key() string {
+	raw, _ := json.Marshal(struct {
+		Host string `json:"host"`
+		Port string `json:"port"`
+		User string `json:"user"`
+	}{strings.ToLower(t.Host), t.Port, t.User})
+	sum := sha256.Sum256(raw)
+	return "ssh:" + hex.EncodeToString(sum[:16])
+}
+
+// resolveSSHIdentity reads the effective host, port and account from the local
+// SSH configuration. It does not connect to the remote host.
+func resolveSSHIdentity(parent context.Context, m Member) (sshTarget, error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	args := append(sshOptions(m), "-G", "--", m.Host)
 	raw, e := exec.CommandContext(ctx, "ssh", args...).Output()
 	if e != nil {
-		return "", fmt.Errorf("读取 SSH 主机配置失败：%w", e)
+		return sshTarget{}, fmt.Errorf("读取 SSH 主机配置失败：%w", e)
 	}
+	var target sshTarget
 	for _, line := range strings.Split(string(raw), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[0] == "hostname" {
-			return fields[1], nil
+		if len(fields) != 2 {
+			continue
+		}
+		switch fields[0] {
+		case "hostname":
+			target.Host = fields[1]
+		case "port":
+			target.Port = fields[1]
+		case "user":
+			target.User = fields[1]
 		}
 	}
-	return "", fmt.Errorf("SSH 配置未返回实际主机地址")
+	if target.Host == "" {
+		return sshTarget{}, fmt.Errorf("SSH 配置未返回实际主机地址")
+	}
+	if target.Port == "" {
+		target.Port = "22"
+	}
+	return target, nil
+}
+
+// memberIdentity is overridden in tests to avoid depending on the local SSH
+// configuration.
+var memberIdentity = resolveMemberIdentity
+
+func resolveMemberIdentity(m Member) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	target, e := resolveSSHIdentity(ctx, m)
+	if e != nil {
+		return ""
+	}
+	return target.key()
+}
+
+func sshHostname(parent context.Context, m Member) (string, error) {
+	target, e := resolveSSHIdentity(parent, m)
+	return target.Host, e
 }
 func (a *App) manage(v Action) (any, error) {
 	s := a.Snapshot()

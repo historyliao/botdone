@@ -17,6 +17,14 @@ Runtime 增加 sessions 目录和 viewedSessionID，目录及每个会话的草�
 
 旧的 draft/send 请求不含 sessionID 时按当前浏览会话处理；新版显式携带 sessionID，避免延迟保存覆盖另一会话草稿。每个会话独立保存草稿与阅读位置。浏览其他历史时提供返回执行会话入口，审批与停止操作只在执行会话中显示。成员仍一次执行一个任务，不增加并行派单。DSH 切换执行上下文前通过 capability 检查，并先关闭当前会话；关闭只释放 Agent，不删除历史。
 
+## 执行环境切换
+
+成员的后端、实际 SSH 主机/账号/端口、工作目录、DSH profile 或直连地址变化时，Server 会重置当前 Runtime 的活动会话、选中会话、已关联会话的草稿和最近恢复 ID，并保留历史会话、消息和每个会话的草稿；尚未关联会话的输入保留。历史会话记录创建时的执行环境，只能查看；恢复和发送会拒绝旧环境会话，切回原环境后可继续使用。新建会话会记录当前环境。
+
+共享目录互斥使用本地 SSH 配置解析后的实际 host、端口和账号，而不是 `Host` 别名的字面值，避免 `alias`、IP、默认端口与显式端口等写法差异绕过互斥。解析失败时回退到原始 host/user/port 比较，并保留已保存的解析结果。
+
+旧数据中没有环境标记的会话按当前环境处理；升级前已经切换过环境、但尚未触发重置的会话无法自动判定归属，需要用户重新选择会话或新建会话。降级到不认识该字段的旧版本会丢失环境标记，隔离随之失效。
+
 ## 调用链与副作用
 
 UI 打开历史 -> open-session -> 本地事务选择会话；该路径不调用 updateRuntime/refreshWork，不触发项目回填。UI send -> submit 原 gate -> ensureRemote -> 必要时 thread/resume 或 session/resume -> sendPrompt。原 Busy/Running/Uncertain、审批、共享目录互斥仍生效。新建会话 -> 原 sessionAction -> createSession，成功后选择新会话。updateRuntime 只补全目录，不改变所浏览会话；远端事件始终写入实际执行 sessionID。首次发送的用户消息在远端返回新会话 ID 后绑定到该会话，避免无归属消息混入所有历史。

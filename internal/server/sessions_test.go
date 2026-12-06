@@ -89,6 +89,139 @@ func TestSessionHistoryOfflineIsolationDraftsAndRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestExecutionEnvironmentChangeResetsSessionButKeepsHistory(t *testing.T) {
+	a := testApp(t)
+	m := testMember(t, a, "worker")
+	seedSessions(t, a, m)
+	if _, e := a.Action(Action{Type: "draft", ID: m.ID, SessionID: "b", Text: "B 草稿"}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := a.Action(Action{Type: "draft", ID: m.ID, SessionID: "a", Text: "A 草稿"}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := a.Action(Action{Type: "open-session", ID: m.ID, SessionID: "a"}); e != nil {
+		t.Fatal(e)
+	}
+	m = a.Snapshot().Members[m.ID]
+	m.LastDshSessionID = "b"
+	if _, e := a.Action(Action{Type: "save-member", Member: m}); e != nil {
+		t.Fatal(e)
+	}
+	r := a.Snapshot().Runtimes[m.ID]
+	if r.SessionID != "b" || viewedSession(r) != "a" || r.Draft != "A 草稿" {
+		t.Fatal("unchanged environment reset the active session")
+	}
+	keyChanged := m
+	keyChanged.IdentityFile = "/keys/other"
+	if _, e := a.Action(Action{Type: "save-member", Member: keyChanged}); e != nil {
+		t.Fatal(e)
+	}
+	r = a.Snapshot().Runtimes[m.ID]
+	if r.SessionID != "b" || viewedSession(r) != "a" || r.Draft != "A 草稿" {
+		t.Fatal("identity file change reset the active session")
+	}
+	m = a.Snapshot().Members[m.ID]
+
+	changed := m
+	changed.Backend = "codex"
+	changed.Connection = ""
+	changed.Host = "new-host"
+	changed.Directory = "/new-work"
+	changed.LastThreadID = "old-thread"
+	changed.LastDshSessionID = "b"
+	if _, e := a.Action(Action{Type: "save-member", Member: changed}); e != nil {
+		t.Fatal(e)
+	}
+	r = a.Snapshot().Runtimes[m.ID]
+	saved := a.Snapshot().Members[m.ID]
+	if r.SessionID != "" || r.ViewedSessionID != "" || r.Draft != "" {
+		t.Fatalf("old environment session remained active: %+v", r)
+	}
+	if saved.LastThreadID != "" || saved.LastDshSessionID != "" {
+		t.Fatalf("old environment resume targets were kept: %+v", saved)
+	}
+	if len(r.Sessions) != 2 {
+		t.Fatalf("history was discarded: %+v", r.Sessions)
+	}
+	drafts := map[string]string{}
+	for _, session := range r.Sessions {
+		drafts[session.ID] = session.Draft
+		if session.Environment == "" {
+			t.Fatalf("old session lost its environment owner: %+v", session)
+		}
+	}
+	if drafts["a"] != "A 草稿" || drafts["b"] != "B 草稿" {
+		t.Fatalf("session draft was discarded: %+v", r.Sessions)
+	}
+	if _, e := a.Action(Action{Type: "resume-session", ID: m.ID, SessionID: "a"}); e == nil || !strings.Contains(e.Error(), "旧执行环境") {
+		t.Fatalf("old environment session was resumable: %v", e)
+	}
+	if _, e := a.Action(Action{Type: "resume-session", ID: m.ID, SessionID: "missing"}); e == nil || !strings.Contains(e.Error(), "不属于该成员") {
+		t.Fatalf("unknown session was resumable: %v", e)
+	}
+	if _, e := a.Action(Action{Type: "send", ID: m.ID, SessionID: "a", Text: "继续旧会话"}); e == nil || !strings.Contains(e.Error(), "旧执行环境") {
+		t.Fatalf("old environment session accepted a prompt: %v", e)
+	}
+}
+func TestSessionEnvironmentTaggingAndRestart(t *testing.T) {
+	a := testApp(t)
+	m := testMember(t, a, "worker")
+	seedSessions(t, a, m)
+	owner := a.Snapshot().Members[m.ID].environment().key()
+	for _, session := range a.Snapshot().Runtimes[m.ID].Sessions {
+		if session.Environment != owner {
+			t.Fatalf("new session was not tagged with its environment: %+v", session)
+		}
+	}
+	changed := a.Snapshot().Members[m.ID]
+	changed.Host = "new-host"
+	changed.Connection = ""
+	if _, e := a.Action(Action{Type: "save-member", Member: changed}); e != nil {
+		t.Fatal(e)
+	}
+	path := a.config.Database
+	a.Close()
+	a.store = nil
+	b, e := Open(Config{Database: path})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer b.Close()
+	saved := b.Snapshot()
+	for _, session := range saved.Runtimes[m.ID].Sessions {
+		if session.Environment == "" || session.Environment == saved.Members[m.ID].environment().key() {
+			t.Fatalf("old session lost its environment after restart: %+v", session)
+		}
+	}
+	if _, e := b.Action(Action{Type: "resume-session", ID: m.ID, SessionID: "a"}); e == nil || !strings.Contains(e.Error(), "旧执行环境") {
+		t.Fatalf("old environment session was resumable after restart: %v", e)
+	}
+}
+func TestEnvironmentChangeKeepsUnattachedDraftAndClearsPermissions(t *testing.T) {
+	a := testApp(t)
+	m := testMember(t, a, "worker")
+	if _, e := a.Action(Action{Type: "draft", ID: m.ID, Text: "未发送草稿"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.updateRuntime(m.ID, func(r *Runtime) {
+		r.Permissions["approval"] = Object{"method": "session/request_permission"}
+	}); e != nil {
+		t.Fatal(e)
+	}
+	changed := a.Snapshot().Members[m.ID]
+	changed.Host = "new-host"
+	changed.Connection = ""
+	if _, e := a.Action(Action{Type: "save-member", Member: changed}); e != nil {
+		t.Fatal(e)
+	}
+	r := a.Snapshot().Runtimes[m.ID]
+	if r.Draft != "未发送草稿" {
+		t.Fatalf("unattached draft was discarded: %+v", r)
+	}
+	if len(r.Permissions) != 0 {
+		t.Fatalf("old environment permissions were kept: %+v", r.Permissions)
+	}
+}
 func TestLegacySessionCatalogAndUnassignedMessages(t *testing.T) {
 	a := testApp(t)
 	m := testMember(t, a, "worker")
